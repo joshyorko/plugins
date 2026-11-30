@@ -14,6 +14,27 @@ Use this skill when the task is about RCC itself rather than a specific RCC-back
 3. For source work, inspect `README.md`, `developer/toolkit.yaml`, `docs/`, `cmd/`, `operations/`, `robot/`, `conda/`, `htfs/`, `remotree/`, `settings/`, and `templates/`. For Environment Artifacts also inspect `environmentartifact/`, `environmentlifecycle/`, `artifactprovider/`, `artifactpolicy/`, `artifacttrust/`, and `buildcoord/`.
 4. If a failure reaches Python task code, switch to `$rcc-robots`; route `robot_tests/` authoring and execution to `$rcc-robot-framework` while keeping the RCC behavior under test and Go implementation here; if it reaches queue behavior, DocDB helpers, retry/outbox, or adapter reservation, switch to `$rcc-workitems`.
 
+## Experimental Rattler package plans (RCC v18.20.0+)
+
+Rattler is opt-in for new Conda plans. The scalar guard `dependencies: rcc-provider-plan-v1` enables the `rcc.schema-version: 1` plan and ordered `rcc.layers`; without it, existing manifests retain their default provider and legacy decoding. For a robot, follow the [Rattler quickstart](../rcc-robots/SKILL.md#rattler-quickstart-rcc-v18200). For direct RCC use with `package.yaml`, the equivalent dependency section is:
+
+```yaml
+dependencies: rcc-provider-plan-v1
+rcc:
+  schema-version: 1
+  package-managers: {conda: rattler, pypi: pip}
+  channels: [conda-forge]
+  dependencies:
+    conda-forge: [python=3.12.15, pip=25.0.1, zlib=1.3.2]
+    pypi: [requests==2.32.5]
+```
+
+RCC v18.20.0 accepts this shorthand directly. Using it through Actions requires support in both its package compiler and its executable admission checks.
+
+When the first Rattler layer runs, released RCC extracts its embedded helper and verifies the private executable copy. Keep `ROBOCORP_HOME/rattler-cache` writable only by the builder and trusted administrators. Choose micromamba for packages that require Conda link scripts, which Rattler disables. For an operator-supplied helper, follow the [verified native tool override instructions](https://github.com/joshyorko/rcc/blob/v18.20.0/docs/package-providers.md#operator-selected-native-tools).
+
+For remote channels, put the channel name in the manifest and configure an HTTPS alias in the RCC profile. RCC applies the profile's proxy and no-proxy rules and passes its configured CA bundle to the helper. If RCC reports `requested Rattler transport policy is unsupported`, check that the plan names a channel, certificate verification is enabled, `ssl-no-revoke` and `legacy-renegotiation-allowed` are disabled, and the profile supplies no `micromambarc`.
+
 ## Operating Rules
 
 - On Josh's Bluefin host, prefer repo-native/devcontainer paths or Homebrew for host `rcc`; do not suggest host package layering unless there is a clear reason.
