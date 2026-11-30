@@ -9,9 +9,13 @@ Use this skill for RCC-backed automation projects and runtime/environment work o
 
 Retain ownership of `robot.yaml`, `conda.yaml`, holotree, freeze files, task runtime, and artifacts. Route `.robot` suite mechanics to `$rcc-robot-framework` and `RPA.*` library selection to `$rcc-rpaframework`.
 
+## Choose package providers
+
+Keep working environments by default. Python/PyPI-only uses `uv-runtime` + `uv`; Conda-managed Python/native packages can compose `rattler` + `uv`. PyPI packages do not require switching to pip. Read the [provider decision tree, guarded examples and tool/task pin rules](../rcc-core/references/package-providers.md) before migrating; preserve exact pins and post-install hooks.
+
 ## Rattler quickstart (RCC v18.20.0+)
 
-Use this opt-in mixed environment when a robot needs conda-forge packages plus Python packages. Existing manifests keep their default provider; add the guard only when deliberately adopting the experimental provider plan. The RCC v18.20.0 schema and qualification notes are in [upstream provider guidance](https://github.com/joshyorko/rcc/blob/v18.20.0/docs/package-providers.md#experimental-package-providers).
+This intentionally pip-based, opt-in mixed example is retained with its original qualification evidence. For a new migration, select the installer using the decision tree above. Existing manifests keep their default provider; add the guard only when deliberately adopting the experimental provider plan. The RCC v18.20.0 schema and qualification notes are in [upstream provider guidance](https://github.com/joshyorko/rcc/blob/v18.20.0/docs/package-providers.md#experimental-package-providers).
 
 `robot.yaml`:
 

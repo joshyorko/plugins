@@ -2,6 +2,8 @@
 
 This guide covers starting, inspecting, dogfooding, backing up, upgrading, and rolling back the `rcc` plugin's bundled Actions & Robot Bootstrapper MCP server (`plugins/rcc/bootstrapper/`).
 
+For robot package-provider migrations, use the [provider decision tree](../skills/rcc-core/references/package-providers.md). This bootstrapper lifecycle guide does not establish Actions compiler/runtime admission for guarded plans or qualify new provider combinations. Preserve its existing package/tool pins independently.
+
 ## 0. Install from the Plugin Release (stdlib Python only)
 
 The release workflow builds a compressed Action package generated from `plugins/rcc/bootstrapper/` and attaches it as `rcc-actions-bootstrapper-0.6.0.zip` when `v0.6.0` is published. That release has not been published from this branch, so its live package URL is not available yet. After publication, install the package and pinned native tools on Linux x86-64 or Windows AMD64 with Python's standard library only:
