@@ -13,15 +13,16 @@ Run these in order:
 ```bash
 rcc ht vars -r robot.yaml
 rcc task script -r robot.yaml --silent -- python -V
-rcc task script -r robot.yaml --silent -- python -m pip list
 rcc run -r robot.yaml -t <Task> --silent
 ```
+
+Use the [provider-aware inventory and consistency checks](../../rcc-core/references/package-providers.md#general-validation-and-diagnostics) between Python and task checks; pip may be absent.
 
 Interpretation:
 
 - `rcc ht vars` fails: RCC, conda/uv resolution, network, cache, lock, or `conda.yaml` problem.
 - `python -V` fails inside `rcc task script`: environment activation or Python install problem.
-- `pip list` works but task fails: package import, code, secrets/env, or task command problem.
+- Dependency inventory/consistency passes but task fails: package import, code, secrets/env, or task command problem.
 - Task works locally but not CI: cache key, `ROBOCORP_HOME`, OS-specific freeze, env file, or missing service.
 
 ## RCC Environment Failures
@@ -102,13 +103,12 @@ Use the RCC environment, not the system Python:
 
 ```bash
 rcc task script -r robot.yaml --silent -- python -c "import robocorp; print(robocorp.__file__)"
-rcc task script -r robot.yaml --silent -- python -m pip check
 rcc task script -r robot.yaml --silent -- pytest tests -v
 ```
 
 Common fixes:
 - Add missing packages to `conda.yaml` or `package.yaml`.
-- Keep packages under `pip:` unless they require conda native dependencies.
+- Keep PyPI packages in the selected uv/pip layer. `pip:` is legacy syntax; native dependencies can live in a Conda owner alongside PyPI packages. See [provider selection](../../rcc-core/references/package-providers.md).
 - Rebuild after changing dependencies: `rcc ht vars -r robot.yaml`.
 - For `robocorp.browser`, verify post-install steps such as `python -m robocorp.browser install chromium --isolated`. Use `rfbrowser init` only for Robot Framework Browser projects.
 

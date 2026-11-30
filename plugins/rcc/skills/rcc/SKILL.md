@@ -27,7 +27,7 @@ Load the owning specialist, then the linked recipe. These are entry points into 
 | --- | --- |
 | "What's the fastest way to check RCC health?" | `$rcc-core`: [RCC health](../rcc-core/references/rcc-source-recipes.md#recipe-rcc-health) |
 | "Create a new robot" | `$rcc-robots`: [New robot](../rcc-robots/references/rcc-command-recipes.md#recipe-new-robot) |
-| "Set up my robot with Rattler" | `$rcc-robots`: [Rattler quickstart](../rcc-robots/SKILL.md#rattler-quickstart-rcc-v18200); use `$rcc-core` for provider/profile and cache behavior |
+| "Set up my robot with Rattler" | `$rcc-robots`: [provider selection and migration](../rcc-core/references/package-providers.md), then the [Rattler quickstart](../rcc-robots/SKILL.md#rattler-quickstart-rcc-v18200); use `$rcc-core` for provider/profile and cache behavior |
 | "How do I run this robot?" | `$rcc-robots`: [Run robot](../rcc-robots/references/rcc-command-recipes.md#recipe-run-robot) |
 | "Why isn't my RCC environment starting?" | `$rcc-core` first for RCC/Holotree failures: [Debug environment](../rcc-robots/references/troubleshooting-validation.md#recipe-debug-environment); `$rcc-robots` for project dependency/configuration failures |
 | "Inspect this Environment Artifact" | `$rcc-core`: [Inspect Environment Artifact](../rcc-core/references/environment-artifacts.md#recipe-inspect-environment-artifact) |

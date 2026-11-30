@@ -14,6 +14,10 @@ Use this skill when the task is about RCC itself rather than a specific RCC-back
 3. For source work, inspect `README.md`, `developer/toolkit.yaml`, `docs/`, `cmd/`, `operations/`, `robot/`, `conda/`, `htfs/`, `remotree/`, `settings/`, and `templates/`. For Environment Artifacts also inspect `environmentartifact/`, `environmentlifecycle/`, `artifactprovider/`, `artifactpolicy/`, `artifacttrust/`, and `buildcoord/`.
 4. If a failure reaches Python task code, switch to `$rcc-robots`; route `robot_tests/` authoring and execution to `$rcc-robot-framework` while keeping the RCC behavior under test and Go implementation here; if it reaches queue behavior, DocDB helpers, retry/outbox, or adapter reservation, switch to `$rcc-workitems`.
 
+## Choose package providers
+
+Keep working environments by default. Python/PyPI-only uses `uv-runtime` + `uv`; Conda-managed Python/native packages can compose `rattler` + `uv`. PyPI packages do not require switching to pip. Read the [provider decision tree, guarded examples and tool/task pin rules](references/package-providers.md) before migrating; preserve exact pins and post-install hooks.
+
 ## Experimental Rattler package plans (RCC v18.20.0+)
 
 Rattler is opt-in for new Conda plans. The scalar guard `dependencies: rcc-provider-plan-v1` enables the `rcc.schema-version: 1` plan and ordered `rcc.layers`; without it, existing manifests retain their default provider and legacy decoding. For a robot, follow the [Rattler quickstart](../rcc-robots/SKILL.md#rattler-quickstart-rcc-v18200). For direct RCC use with `package.yaml`, the equivalent dependency section is:

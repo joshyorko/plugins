@@ -364,3 +364,7 @@ The versions below are PyPI JSON `info.version` values checked during the May 23
 - `sema4ai-mcp`: `0.0.3`
 - `uv`: `0.11.8`
 - `uvicorn`: `0.46.0`
+
+## Package provider guidance refresh
+
+Provider contracts were inspected at RCC v18.20.0, `734a6ed24b603ab1c32ee9246e17f04686216f31`, rather than inferred from older uv-native examples or the PyPI metadata snapshot above. See the [package-provider reference](../../rcc-core/references/package-providers.md#sources-and-evaluation) for exact files, qualification limits and synthetic evaluation rubrics. The existing Rattler+pip quickstart retains its separate Linux runtime receipt; new mixed/uv examples are source-backed, not newly runtime-qualified.
