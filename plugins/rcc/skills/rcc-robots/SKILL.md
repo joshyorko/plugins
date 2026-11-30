@@ -9,6 +9,49 @@ Use this skill for RCC-backed automation projects and runtime/environment work o
 
 Retain ownership of `robot.yaml`, `conda.yaml`, holotree, freeze files, task runtime, and artifacts. Route `.robot` suite mechanics to `$rcc-robot-framework` and `RPA.*` library selection to `$rcc-rpaframework`.
 
+## Rattler quickstart (RCC v18.20.0+)
+
+Use this opt-in mixed environment when a robot needs conda-forge packages plus Python packages. Existing manifests keep their default provider; add the guard only when deliberately adopting the experimental provider plan. The RCC v18.20.0 schema and qualification notes are in [upstream provider guidance](https://github.com/joshyorko/rcc/blob/v18.20.0/docs/package-providers.md#experimental-package-providers).
+
+`robot.yaml`:
+
+```yaml
+tasks:
+  Check:
+    shell: python tasks.py
+condaConfigFile: conda.yaml
+artifactsDir: output
+```
+
+`conda.yaml`:
+
+```yaml
+dependencies: rcc-provider-plan-v1
+rcc:
+  schema-version: 1
+  layers:
+    - provider: rattler
+      channels: [conda-forge]
+      packages: [python=3.12.15, pip=25.0.1, zlib=1.3.2]
+    - provider: pip
+      packages: [requests==2.32.5]
+```
+
+`tasks.py`:
+
+```python
+import requests
+import zlib
+
+assert zlib.ZLIB_RUNTIME_VERSION == "1.3.2", zlib.ZLIB_RUNTIME_VERSION
+assert requests.__version__ == "2.32.5", requests.__version__
+print(f"requests={requests.__version__} zlib={zlib.ZLIB_RUNTIME_VERSION}")
+```
+
+From the project directory, build and run the task with `rcc run -r robot.yaml -t Check`. Successful output includes `requests=2.32.5` and `zlib=1.3.2`. RCC layers run in order, and pip targets the Python staged by Rattler. `conda-forge` resolves through RCC's configured HTTPS channel alias; see `$rcc-core` for proxy, CA, cache ownership, helper acquisition, and failure diagnostics.
+
+Verified on Linux amd64 with released RCC v18.20.0 and a fresh private `ROBOCORP_HOME`. The command `rcc run -r robot.yaml -t Check` printed `requests=2.32.5 zlib=1.3.2` and exited 0.
+
 ## First Inspection
 
 For an empty-directory request, start with the [new robot recipe](references/rcc-command-recipes.md#recipe-new-robot): inspect hidden files and Git context, list the installed templates, and scaffold into a new or empty destination without `--force`. Preserve template pins, then run the exact generated task through RCC and verify its PASS and artifacts. Use Python `robocorp.tasks` unless the request or existing project calls for `.robot`; route Actions Core `@action` / `package.yaml` work to `$action-server`.

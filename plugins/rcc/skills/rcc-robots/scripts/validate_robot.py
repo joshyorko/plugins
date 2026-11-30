@@ -173,6 +173,48 @@ def validate_robot_yaml(path: Path, result: ValidationResult) -> Dict[str, Any]:
     return data
 
 
+def validate_provider_plan(data: Dict[str, Any], result: ValidationResult) -> None:
+    """Check the robot provider plan structure. RCC resolves pins and packages."""
+    if data.get("dependencies") != "rcc-provider-plan-v1":
+        result.error("An rcc plan requires 'dependencies: rcc-provider-plan-v1'")
+        return
+    plan = data.get("rcc")
+    if not isinstance(plan, dict) or type(plan.get("schema-version")) is not int or plan["schema-version"] != 1:
+        result.error("Expected an rcc mapping with 'schema-version: 1'")
+        return
+    for key in ("channels", "prefix", "name", "dev-dependencies", "post-install"):
+        if key in data:
+            result.error(f"Top-level '{key}' is unsupported alongside a provider plan")
+
+    if "package-managers" in plan:
+        if "layers" in plan or not isinstance(plan["package-managers"], dict):
+            result.error("Expected a package-managers mapping without explicit layers")
+        if not isinstance(plan.get("dependencies"), list) or not plan["dependencies"]:
+            result.error("Expected a nonempty rcc.dependencies list for robot package-managers")
+        return
+
+    layers = plan.get("layers")
+    if not isinstance(layers, list) or not layers:
+        result.error("'rcc.layers' must be a nonempty list")
+        return
+    for index, layer in enumerate(layers):
+        if not isinstance(layer, dict):
+            result.error(f"Layer {index} must be a mapping")
+            continue
+        providers = ("rattler", "micromamba", "uv-runtime") if index == 0 else ("pip", "uv")
+        provider = layer.get("provider")
+        if provider not in providers:
+            result.error(f"Layer {index} requires one of {', '.join(providers)}")
+        packages = layer.get("packages")
+        if not isinstance(packages, list) or not packages or not all(isinstance(p, str) and p for p in packages):
+            result.error(f"Layer {index} requires a nonempty list of package names")
+        channels = layer.get("channels", [])
+        if not isinstance(channels, list) or not all(isinstance(c, str) and c for c in channels):
+            result.error(f"Layer {index} channels must be a list of names")
+        elif bool(channels) != (provider in ("rattler", "micromamba")):
+            result.error(f"Layer {index} channels are required only for rattler or micromamba")
+
+
 def validate_conda_yaml(path: Path, result: ValidationResult) -> Dict[str, Any]:
     """Validate conda.yaml structure."""
     data, error = load_yaml(path)
@@ -180,6 +222,17 @@ def validate_conda_yaml(path: Path, result: ValidationResult) -> Dict[str, Any]:
     if error:
         result.error(error)
         return {}
+
+    # Check rccPostInstall
+    if "rccPostInstall" in data:
+        if not isinstance(data["rccPostInstall"], list):
+            result.error("'rccPostInstall' must be a list")
+        else:
+            result.info_msg(f"Post-install scripts: {len(data['rccPostInstall'])}")
+
+    if "rcc" in data or data.get("dependencies") == "rcc-provider-plan-v1":
+        validate_provider_plan(data, result)
+        return data
 
     has_python = False
     has_uv = False
@@ -229,13 +282,6 @@ def validate_conda_yaml(path: Path, result: ValidationResult) -> Dict[str, Any]:
     else:
         if "conda-forge" not in data["channels"]:
             result.warn("Consider using 'conda-forge' channel for better compatibility")
-
-    # Check rccPostInstall
-    if "rccPostInstall" in data:
-        if not isinstance(data["rccPostInstall"], list):
-            result.error("'rccPostInstall' must be a list")
-        else:
-            result.info_msg(f"Post-install scripts: {len(data['rccPostInstall'])}")
 
     return data
 
