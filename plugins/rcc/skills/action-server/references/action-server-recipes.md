@@ -19,6 +19,8 @@ rcc run --dev -r developer/toolkit.yaml -t InstallCommunity
 
 ## package.yaml v2
 
+For an existing package, start with the [modernization workflow](modernize-existing-package.md) and [release pins](native-capabilities.md#release-identity). Preserve the selected provider unless the audit identifies a reason to change it.
+
 ```yaml
 spec-version: v2
 
@@ -39,7 +41,8 @@ dependencies:
     - python=3.12.11
     - uv=0.11.8
   pypi:
-    - actions-core=1.0.1
+    - actions-core=1.1.1
+    - actions-http-helper=1.0.3
     - requests=2.32.5
     - pydantic=2.11.7
 
@@ -163,18 +166,20 @@ For paginated APIs, keep the cursor/ETag/next URL in a typed response model so c
 
 ## MCP
 
+For Runtime 1.2.0 catalog eligibility, compact listing, and revision-bound calls, use the [native catalog workflow](mcp-catalog.md).
+
 The `community` branch and current PyPI `actions-runtime` use MCP v2. Two package declaration modes matter:
 
 - Ordinary `@action` packages are exposed by Action Server through `/mcp`.
 - Direct `actions.mcp` decorators, included in `actions-core`, define MCP tools/resources/prompts in code. There is no separate `actions-mcp` dependency.
-- `@action` and `@tool` are reciprocally exposed by Action Server. Current Action Server versions expose action MCP tool names as the action name.
+- `@action` and `@tool` are reciprocally exposed by Action Server. Read the advertised MCP name because reservations or package collisions can affect it.
 - `/mcp` is the primary streamable HTTP MCP endpoint; older `/sse` references are historical compatibility.
 
 ```python
 from actions.mcp import prompt, resource, tool
 
 
-@tool(read_only_hint=True, open_world_hint=False)
+@tool(read_only_hint=True, destructive_hint=False, open_world_hint=False)
 def add(a: int, b: int) -> int:
     return a + b
 
@@ -298,8 +303,9 @@ dependencies:
     - python=3.12.11
     - uv=0.11.8
   pypi:
-    - actions-core=1.0.1
-    - actions-work-items>=0.2.4
+    - actions-core=1.1.1
+    - actions-http-helper=1.0.3
+    - actions-work-items=0.5.0
 ```
 
 ```python
@@ -310,6 +316,6 @@ for item in inputs:
         outputs.create({"processed": True, "source": item.payload})
 ```
 
-Use `actions-work-items` for Action Server-centered producer/consumer flows and non-robot workflows. Use `robocorp.workitems` for RCC robot processes. Use `robocorp-adapters-custom` when the production robot workflow depends on custom backend adapters such as DocumentDB.
+Use the `actions-work-items` SDK for package-level producer/consumer flows. See the [capability matrix](native-capabilities.md#decide-what-to-adopt) for the separate managed Work Items API. Use `robocorp.workitems` for RCC robot processes. Use `robocorp-adapters-custom` when the production robot workflow depends on custom backend adapters such as DocumentDB.
 
 The community `workflow-producer-consumer` template stores its default SQLite queue under `ACTION_SERVER_DATADIR` by setting `RC_WORKITEM_DB_PATH`. Its `/api/work-items` UI/API path is SQLite/datadir-specific in the reviewed community branch; do not present it as a generic Redis/DocumentDB control plane.

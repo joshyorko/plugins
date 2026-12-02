@@ -16,7 +16,7 @@ Treat RCC as the center of gravity for this stack. Frame the domain as RCC-manag
 - Use `$rcc-robot-framework` for `.robot` suites and resources, Robot CLI/Rebot, custom Robot libraries, results, and RCC `robot_tests` acceptance work.
 - Use `$rcc-rpaframework` for `RPA.*` library selection, keyword recipes, package/platform needs, and interoperability with `robocorp.*` libraries.
 - Use `$rcc-workitems` for classic `robocorp.workitems`, `actions-work-items`, producer/consumer/reporter flows, local SQLite/file queues, custom adapters, Redis, DocumentDB, and Yorko Control Room adapters.
-- Use `$action-server` for `joshyorko/actions` packages, `package.yaml` v2, PyPI `actions-core` and `actions-runtime`, `actions.mcp`, Docker/Compose builds and deployments, OpenAPI/MCP exposure, secrets, dev tasks, action tests, and typed responses.
+- Use `$action-server` for auditing and upgrading existing `joshyorko/actions` packages, native MCP catalog discovery, `package.yaml` v2, PyPI `actions-core` and `actions-runtime`, `actions.mcp`, Docker/Compose builds and deployments, OpenAPI/MCP exposure, secrets, dev tasks, action tests, and typed responses.
 - Use `$rcc-ci-maintenance` for RCC in GitHub Actions, `ROBOCORP_HOME` cache, pinned RCC install, scheduled maintenance automation, allowlist dependency maintenance, bot PR flows, and CI cache hygiene.
 
 ## Quick operational recipes
@@ -34,6 +34,7 @@ Load the owning specialist, then the linked recipe. These are entry points into 
 | "Why did the CI cache or freeze stop working?" | `$rcc-ci-maintenance`: [CI/cache troubleshooting](../rcc-ci-maintenance/references/environment-artifact-ci.md#recipe-cicache-troubleshooting) |
 | "Give me the TLDR for RCC" | `$rcc-core`: [human page and optional Tealdeer setup](../rcc-core/references/tldr/README.md) |
 | "Enable or remove tldr rcc" | `$rcc-core`: [managed daily use](../rcc-core/references/tldr/README.md#managed-daily-use) |
+| "Upgrade an existing Action Server package and evaluate native catalog discovery" | `$action-server` and the [modernization workflow](../action-server/references/modernize-existing-package.md) |
 | "Start, inspect, or dogfood the bundled Actions/Robot Bootstrapper MCP" | `$action-server`: [`../../docs/dogfood-and-upgrade-guide.md`](../../docs/dogfood-and-upgrade-guide.md) |
 
 ## Router rules

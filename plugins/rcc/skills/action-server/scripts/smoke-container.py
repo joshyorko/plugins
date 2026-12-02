@@ -85,8 +85,8 @@ def main() -> None:
                 "import importlib.metadata as m,json; print(json.dumps({p:m.version(p) for p in ('actions-runtime','actions-core','mcp')}))",
                 capture=True,
             ))
-            assert versions["actions-runtime"] == "1.0.2", versions
-            assert versions["actions-core"] == "1.0.1", versions
+            assert versions["actions-runtime"] == "1.2.0", versions
+            assert versions["actions-core"] == "1.1.1", versions
             assert versions["mcp"].split(".")[0] == "2", versions
             schema, _ = request("/openapi.json")
             action_path = next(path for path in schema["paths"] if path.endswith("/container-echo/run"))

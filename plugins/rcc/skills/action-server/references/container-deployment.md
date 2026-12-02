@@ -1,27 +1,31 @@
 # Build and run an ACTIONS container
 
-Use `joshyorko/actions`, branch `community`, as the owning source. Install the PyPI packages `actions-runtime` and `actions-core`. The runtime uses MCP v2 at `/mcp`; this guide does not use a vendor binary or the older standalone release line.
+Use the bundled starter with the published `joshyorko/actions` Runtime wheel and MCP at `/mcp`. The starter runs one package with a private datadir.
 
 ## Select the runtime
 
-The bundled [Dockerfile](../assets/container/Dockerfile) pins the latest PyPI versions inspected on 2026-10-03:
+Use the [release identity matrix](native-capabilities.md#release-identity) for a Runtime 1.2.0 upgrade. Qualify the image, the RCC-managed action environment, and Compose recreation together. The server and worker have separate dependency installations.
+
+The bundled [Dockerfile](../assets/container/Dockerfile) installs the Runtime and its libraries at these pins.
 
 | Component | Pin |
 | --- | --- |
-| `actions-runtime` | `1.0.2` |
-| `actions-core` | `1.0.1` |
+| `actions-runtime` | `1.2.0` |
+| `actions-core` | `1.1.1` |
+| `actions-http-helper` | `1.0.3` |
+| `actions-work-items` | `0.5.0` |
 | Python | `3.12.11`, Debian Bookworm, base image digest pinned |
 | Container architecture | `linux/amd64` |
 
-The runtime 1.0.2 wheels support CPython 3.12 and 3.13. Its Linux wheels are x86-64. On ARM, this starter requires amd64 emulation; do not claim native ARM support. Alpine/musl is not this recipe's runtime.
+The starter uses CPython 3.12 on Debian amd64. Its Python-only worker uses guarded `uv-runtime` and `uv`. Qualify other architectures and base images separately.
 
-Check PyPI when refreshing these pins, then rebuild and run the smoke check. Do not select the runtime from the numerically highest historical GitHub tag. To freeze all transitive dependencies, additionally lock the Python installation and export a package environment freeze. The starter pins the two ACTIONS packages and the base image, not every transitive Python or Debian dependency.
+Refresh the published artifacts together and rerun the smoke check. To fix transitive dependencies, also lock the Python installation and export a package environment freeze. Debian dependencies also resolve during the build.
 
 Import action APIs from `actions` and MCP decorators from `actions.mcp`. Use `my_actions.py`, not a top-level `actions.py` or `actions/` directory, which shadows `actions-core`. Existing packages that use a different action-library namespace need an explicit package migration before adopting this runtime.
 
 ## Copy the starter
 
-Run the Docker commands on the Bluefin/Linux host, or in a devcontainer that already has access to a Docker daemon and Compose. Python dependencies install inside the image. No host package layering is needed.
+Use Docker and Compose on the intended Linux build system. Python dependencies install inside the image.
 
 From the plugins source checkout:
 
@@ -33,7 +37,7 @@ cd my-action-container
 
 For an installed plugin, resolve its `action-server` skill directory and copy that directory's `assets/container` instead. Keep all starter files, including `.dockerignore` and `.gitignore`.
 
-For an existing action package, copy `Dockerfile`, `compose.yaml`, and `entrypoint.sh` into the package root. Merge the ignore rules into its existing ignore files. Keep its actual `package.yaml`, action code, `pythonpath`, and required data files; do not replace them with the demonstration package. Align its `actions-core` dependency with the selected PyPI core pin, currently `actions-core=1.0.1`, while preserving unrelated dependency pins. The image's Python and the RCC-managed package environment are separate installations; changing a Docker build argument does not update `package.yaml`. Add package-specific OS libraries and CLIs to the Dockerfile before the non-root `USER` instruction.
+For an existing action package, copy `Dockerfile`, `compose.yaml`, and `entrypoint.sh` into the package root. Merge the ignore rules into its existing ignore files. Keep its actual `package.yaml`, action code, `pythonpath`, and required data files; do not replace them with the demonstration package. Keep the existing provider and application pins by default. For Runtime 1.2.0, align the worker dependencies with the selected Core and Helper release bounds. The image's Python and the RCC-managed package environment are separate installations; changing a Docker build argument does not update `package.yaml`. Add package-specific OS libraries and CLIs to the Dockerfile before the non-root `USER` instruction.
 
 ## Create the runtime secret and start
 
@@ -78,7 +82,7 @@ Docker initializes a new named volume from the image directory, including owners
 
 Keep the RCC cache at its image path. Mounting an empty volume over `/home/action-user/.actions` hides the prebuilt environments. Do not seed a live datadir by copying a build-time SQLite database over existing history. Do not run multiple replicas against this SQLite datadir; distributed deployment needs the ACTIONS shared-backend contract and its own validation.
 
-For an application update, back up the datadir with the server stopped, then:
+Stop the server and back up the datadir before an application update.
 
 ```sh
 docker compose build
@@ -88,6 +92,13 @@ docker compose up -d --force-recreate --wait --wait-timeout 180
 Startup synchronization refreshes the catalog in the existing volume. Check both changed and removed actions, and read a previously retained run ID. Runtime upgrades can migrate database schemas; an older image is not automatically a safe database rollback.
 
 `docker compose down` stops the application and retains the named volume. Do not add `--volumes` to an application shutdown unless you explicitly intend to delete its run history and persistent state.
+
+## Rehearse an existing deployment upgrade
+
+1. Record the deployed image digest, Compose config, action package and freeze, backend, volume ownership, and launch flags. Inventory tools and read one known synthetic run before the upgrade.
+2. Stop the writer for a consistent backup. Back up the datadir, including the SQLite database, artifacts, and any state outside the volume. For PostgreSQL or another shared backend, coordinate its snapshot with artifact storage. Keep credentials in the existing secret store and protect the backup from access.
+3. Use a new Compose project name, private volume or isolated backend, loopback port, and synthetic secret for the candidate. Restore a sanitized snapshot and run the migration there. Verify pre-upgrade history, worker versions, authenticated tools, a harmless action, removed-tool behavior, and persistence after recreation. Evaluate catalog compact mode as a separate change.
+4. To rehearse rollback, stop the candidate and start the previous image digest and manifest with a fresh copy of the matching pre-upgrade snapshot. Confirm the previous inventory, run history and known result. Keep the candidate volume for inspection and preserve the proven restore procedure for authorized cutover.
 
 ## Verify action execution and MCP v2
 
@@ -115,6 +126,8 @@ Home-lab actions need their actual pinned tools, such as `kubectl` or the Ranche
 
 ## Troubleshoot the failing boundary
 
+If your build network proxies HTTPS, supply its approved CA to APT and pip during the build and to the selected RCC settings home for environment resolution. Use a BuildKit secret for build-time trust and a read-only mount or approved RCC profile at runtime. Preserve TLS verification and keep profile credentials out of build arguments and image layers.
+
 | Symptom | Check |
 | --- | --- |
 | `cannot import name 'action'` from a partially initialized module | Rename top-level `actions.py` or `actions/`; inspect package `pythonpath`. |
@@ -126,11 +139,10 @@ Home-lab actions need their actual pinned tools, such as `kubectl` or the Ranche
 | Browser fails while action import passes | Launch the browser in the action environment; check binaries, OS libraries, writable cache, and shared memory. |
 | Proxy works for HTTP but MCP fails | Check `/mcp` routing, authorization, streaming, negotiated protocol, and session headers. |
 
-Release 1.0.2 still consumes the literal environment variable `SEMA4AI_OPTIMIZE_FOR_CONTAINER=1`. The starter retains that implementation compatibility switch to select RCC's container mode and suppress the startup API-key banner. It does not select a different runtime or package ecosystem. Do not replace it with an invented `ACTIONS_...` variable unsupported by the selected release.
+Runtime 1.2.0 consumes the literal environment variable `SEMA4AI_OPTIMIZE_FOR_CONTAINER=1`. The starter retains that implementation compatibility switch to select RCC's container mode and suppress the startup API-key banner. It does not select a different runtime or package ecosystem. Do not replace it with an invented `ACTIONS_...` variable unsupported by the selected release.
 
 ## Sources
 
-- [ACTIONS community source](https://github.com/joshyorko/actions/tree/community), including `developer/toolkit.yaml`, `action_server/tasks.py`, `_actions_import.py`, `_rcc.py`, and `mcp/setup_mcp_server_v2.py`.
-- [PyPI actions-runtime 1.0.2](https://pypi.org/project/actions-runtime/1.0.2/) and [release JSON](https://pypi.org/pypi/actions-runtime/1.0.2/json), including wheel platforms, Python constraints, and MCP v2 dependency metadata.
-- [PyPI actions-core 1.0.1](https://pypi.org/project/actions-core/1.0.1/) and [release JSON](https://pypi.org/pypi/actions-core/1.0.1/json).
+- [ACTIONS Runtime 1.2.0 source](https://github.com/joshyorko/actions/tree/9ac8bc591422e12a3a6e583cbac07a12b09e387a), including `developer/toolkit.yaml`, `action_server/tasks.py`, `_actions_import.py`, `_rcc.py`, and `mcp/setup_mcp_server_v2.py`.
+- [Runtime 1.2.0 and library release metadata](native-capabilities.md#release-identity).
 - Local examples inspected under `Projects/automation-control-plane/RPA/action_servers/`: [home-lab-actions Dockerfile](https://github.com/joshyorko/home-lab-actions/blob/88d0786deaf670852c7114a2a5770808485f722d/Dockerfile) and `docker-compose.yml`, [yo-dawg Dockerfile](https://github.com/joshyorko/yo-dawg/blob/fdaf7422d4dc333186ff88d8440c2e69008be9a1/Dockerfile) and `docker-compose.yaml`, and [actions-actual-budget-server Dockerfile](https://github.com/joshyorko/actions-actual-budget-server/blob/09ff8d78347955c92fd61e78ea79276f296e51bc/Dockerfile) and `docker-compose.yml`. These supplied non-root, volume, browser, and infrastructure patterns; their older runtime downloads and proxy configurations are not the current baseline. The inspected Docker/Compose files match those commits; unrelated local edits were left untouched.

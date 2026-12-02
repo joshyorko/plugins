@@ -1,0 +1,11 @@
+spec-version: v2
+name: Native Text Review
+version: 0.3.0
+description: Existing offline tools with an explicit native zlib dependency
+
+dependencies:
+  conda-forge: [python=3.12.15, uv=0.11.8, zlib=1.3.2, libzlib=1.3.2]
+  pypi: [actions-core=1.1.1, actions-http-helper=1.0.3, pydantic=2.11.7]
+
+packaging:
+  exclude: [./history.txt]

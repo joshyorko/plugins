@@ -33,7 +33,7 @@
   "interface": {
     "displayName": "RCC Automation",
     "shortDescription": "RCC skills + opt-in Bootstrapper MCP",
-    "longDescription": "RCC & Actions Runtime 1.1.1 workflows split across focused skills for Environment Artifacts, providers, trust, coordination/prewarm, RCC core, robot projects, Robot Framework suites, RPA Framework automation, work items, Action Server packages, and CI maintenance, plus an opt-in Actions/Robot Bootstrapper Action package served on demand via Actions Runtime /mcp. Includes an optional offline Tealdeer quick reference.",
+    "longDescription": "Skills for RCC environments, providers, trust, robots, work items, CI maintenance, and Actions Runtime 1.2.0 package modernization. Includes the opt-in Actions/Robot Bootstrapper MCP package and an optional offline Tealdeer reference.",
     "developerName": "Josh Yorko",
     "category": "Developer Tools",
     "capabilities": [
@@ -47,6 +47,7 @@
       "Set up or use the opt-in rcc-bootstrapper MCP package to scaffold and validate an Action package or RCC robot.",
       "Show me the RCC quick reference with Tealdeer.",
       "Enable optional tldr rcc integration and its managed session-start sync, adopting an existing canonical symlink without replacing it.",
+      "Use $action-server to audit an existing package for Runtime 1.2.0 and evaluate native MCP catalog discovery.",
       "Inspect an RCC artifact provider or prewarm workflow.",
       "Create a new RCC robot in an empty directory and verify its first PASS and artifacts."
     ],

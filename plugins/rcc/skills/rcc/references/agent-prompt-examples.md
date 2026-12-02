@@ -61,6 +61,16 @@ Use $action-server. Create or update a joshyorko/actions community package with 
 Use $action-server for package.yaml v2, actions-core, actions-runtime, actions.mcp, MCP v2 at /mcp, Docker/Compose deployment, or ACTIONS work-items template questions. Use the bundled container reference and smoke check for a complete build/run/update recipe.
 ```
 
+## Modernize An Existing Action Server
+
+```text
+Use $action-server to upgrade this package.yaml, evaluate native catalog discovery and other Runtime capabilities, and optimize this repository without breaking its existing functionality.
+```
+
+```text
+Use $action-server to audit this existing Action Server repository for Runtime 1.2.0. Recommend changes with installed verification and rollback steps. Keep the repository read-only.
+```
+
 ## Review Template Pins
 
 ```text
