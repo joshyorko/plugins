@@ -5,6 +5,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -12,6 +13,7 @@ import yaml
 
 SKILLS = Path(__file__).resolve().parents[1] / 'skills'
 REFERENCE = SKILLS / 'rcc-core/references/package-providers.md'
+RELEASED_RCC = os.environ.get('RCC_PROVIDER_PARSER') == '1' and shutil.which('rcc')
 spec = importlib.util.spec_from_file_location('robot_validator', SKILLS / 'rcc-robots/scripts/validate_robot.py')
 validator = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(validator)
@@ -24,7 +26,7 @@ def examples():
 class ProviderExampleTests(unittest.TestCase):
     def test_mixed_and_pure_uv_examples_pass_static_validation(self):
         blocks = examples()
-        self.assertEqual(len(blocks), 2)
+        self.assertEqual(len(blocks), 3)
         for block, owner in zip(blocks, ['rattler', 'uv-runtime']):
             with self.subTest(owner=owner), tempfile.TemporaryDirectory() as directory:
                 path = Path(directory) / 'conda.yaml'
@@ -32,14 +34,26 @@ class ProviderExampleTests(unittest.TestCase):
                 result = validator.ValidationResult()
                 data = validator.validate_conda_yaml(path, result)
                 self.assertTrue(result.is_valid, result.errors)
-                layers = data['rcc']['layers']
-                self.assertEqual([layer['provider'] for layer in layers], [owner, 'uv'])
-                self.assertNotIn('version', layers[1])
-                self.assertNotIn('pip', str(layers))
+                plan = data['rcc']
+                self.assertEqual(plan['package-managers'], {'conda': owner, 'pypi': 'uv'})
+                self.assertNotIn('layers', plan)
+                self.assertEqual(plan['dependencies'][-1], {'pip': ['requests==2.32.5']})
+                self.assertFalse(any(isinstance(p, str) and p.split('=')[0] in ('pip', 'uv')
+                                     for p in plan['dependencies']))
+
+    def test_actions_example_uses_mapping_not_robot_list(self):
+        data = yaml.safe_load(examples()[2])
+        self.assertEqual(data['spec-version'], 'v2')
+        self.assertEqual(data['dependencies'], 'rcc-provider-plan-v1')
+        self.assertIsInstance(data['rcc']['dependencies'], dict)
+        self.assertEqual(set(data['rcc']['dependencies']), {'conda-forge', 'pypi'})
 
     def test_second_owner_and_missing_guard_are_rejected(self):
         for second_owner, guard in [(True, True), (False, False)]:
-            data = yaml.safe_load(examples()[0])
+            data = {'dependencies': 'rcc-provider-plan-v1', 'rcc': {'schema-version': 1, 'layers': [
+                {'provider': 'rattler', 'channels': ['conda-forge'], 'packages': ['python=3.12.15']},
+                {'provider': 'uv', 'packages': ['requests==2.32.5']},
+            ]}}
             if second_owner:
                 data['rcc']['layers'].append(data['rcc']['layers'][0])
             if not guard:
@@ -48,7 +62,7 @@ class ProviderExampleTests(unittest.TestCase):
             validator.validate_provider_plan(data, result)
             self.assertFalse(result.is_valid)
 
-    @unittest.skipUnless(os.environ.get('RCC_PROVIDER_PARSER') == '1' and shutil.which('rcc'),
+    @unittest.skipUnless(RELEASED_RCC,
                          'set RCC_PROVIDER_PARSER=1 with released RCC v18.20.0')
     def test_released_rcc_parser_accepts_examples_without_installing(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -59,9 +73,142 @@ class ProviderExampleTests(unittest.TestCase):
             self.assertEqual(version.stdout.strip(), 'v18.20.0')
             for index, block in enumerate(examples()):
                 with self.subTest(example=index):
-                    path = root / 'conda.yaml'
+                    data = yaml.safe_load(block)
+                    path = root / ('package.yaml' if 'spec-version' in data else 'conda.yaml')
                     path.write_text(block)
                     result = subprocess.run(['rcc', 'holotree', 'hash', str(path), '--show-blueprint'],
                                             env=env, capture_output=True, text=True, timeout=30)
                     self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-                    self.assertIn('uv', result.stdout + result.stderr)
+                    output = result.stdout + result.stderr
+                    self.assertIn('Blueprint:\n', output)
+                    blueprint = yaml.safe_load(output.split('Blueprint:\n', 1)[1])
+                    layers = blueprint['rcc']['layers']
+                    self.assertEqual([l['provider'] for l in layers],
+                                     [data['rcc']['package-managers']['conda'], 'uv'])
+                    self.assertEqual(layers[1]['version'], '0.9.26')
+                    self.assertNotIn('pip=25.0.1', layers[0]['packages'])
+                    self.assertIn('requests==2.32.5', layers[1]['packages'])
+                    path.write_text(yaml.safe_dump(blueprint))
+                    explicit = subprocess.run(['rcc', 'holotree', 'hash', str(path), '--show-blueprint'],
+                                              env=env, capture_output=True, text=True, timeout=30)
+                    self.assertEqual(explicit.returncode, 0, explicit.stdout + explicit.stderr)
+                    self.assertEqual(yaml.safe_load((explicit.stdout + explicit.stderr).split('Blueprint:\n', 1)[1]),
+                                     blueprint)
+
+    @unittest.skipUnless(RELEASED_RCC, 'set RCC_PROVIDER_PARSER=1 with released RCC v18.20.0')
+    def test_released_rcc_normalizes_independent_installers_and_task_uv_pin(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            env = dict(os.environ, ROBOCORP_HOME=str(root / 'home'), RCC_HOLOTREE_MODE='private')
+            for owner, installer in [('rattler', 'uv'), ('rattler', 'pip'),
+                                     ('micromamba', 'uv'), ('micromamba', 'pip'), ('uv-runtime', 'uv')]:
+                with self.subTest(owner=owner, installer=installer):
+                    data = yaml.safe_load(examples()[1 if owner == 'uv-runtime' else 0])
+                    plan = data['rcc']
+                    plan['package-managers'] = {'conda': owner, 'pypi': installer}
+                    if installer == 'pip':
+                        plan['dependencies'].insert(1, 'pip=25.0.1')
+                    # A task package version must not select the provider executable.
+                    plan['dependencies'][-1]['pip'].append('uv==0.9.25')
+                    path = root / 'conda.yaml'
+                    path.write_text(yaml.safe_dump(data))
+                    result = subprocess.run(['rcc', 'ht', 'hash', str(path), '--show-blueprint'],
+                                            env=env, capture_output=True, text=True, timeout=30)
+                    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                    layers = yaml.safe_load((result.stdout + result.stderr).split('Blueprint:\n', 1)[1])['rcc']['layers']
+                    self.assertEqual([l['provider'] for l in layers], [owner, installer])
+                    self.assertEqual(layers[1]['version'], '0.9.26' if installer == 'uv' else '25.0.1')
+                    self.assertIn('uv==0.9.25', layers[1]['packages'])
+
+    @unittest.skipUnless(RELEASED_RCC, 'set RCC_PROVIDER_PARSER=1 with released RCC v18.20.0')
+    def test_released_rcc_rejects_mixed_shapes_and_ownership_errors(self):
+        baseline = yaml.safe_load(examples()[0])
+        variants = []
+        missing_guard = yaml.safe_load(examples()[0])
+        del missing_guard['dependencies']
+        variants.append(missing_guard)
+        wrong_shape = yaml.safe_load(examples()[0])
+        wrong_shape['rcc']['dependencies'] = {'conda-forge': ['python=3.12.15']}
+        variants.append(wrong_shape)
+        mixed_forms = yaml.safe_load(examples()[0])
+        mixed_forms['rcc']['layers'] = []
+        variants.append(mixed_forms)
+        second_owner = {'dependencies': baseline['dependencies'], 'rcc': {'schema-version': 1, 'layers': [
+            {'provider': 'rattler', 'channels': ['conda-forge'], 'packages': ['python=3.12.15']},
+            {'provider': 'uv-runtime', 'packages': ['python=3.12.11']},
+        ]}}
+        variants.append(second_owner)
+        other_pip = {'dependencies': baseline['dependencies'], 'rcc': {'schema-version': 1, 'layers': [
+            {'provider': 'rattler', 'channels': ['conda-forge'],
+             'packages': ['python=3.12.15', 'pip=24.3.1']},
+            {'provider': 'pip', 'version': '24.3.1', 'packages': ['requests==2.32.5']},
+        ]}}
+        variants.append(other_pip)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            env = dict(os.environ, ROBOCORP_HOME=str(root / 'home'), RCC_HOLOTREE_MODE='private')
+            for index, data in enumerate(variants):
+                with self.subTest(case=index):
+                    path = root / 'conda.yaml'
+                    path.write_text(yaml.safe_dump(data))
+                    result = subprocess.run(['rcc', 'ht', 'hash', str(path)], env=env,
+                                            capture_output=True, text=True, timeout=30)
+                    self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    @unittest.skipUnless(os.environ.get('ACTIONS_PROVIDER_RUNTIME_ROOT'),
+                         'set ACTIONS_PROVIDER_RUNTIME_ROOT to released 1.2.0 extracted _internal')
+    def test_released_actions_compiler_rewrite_and_rcc_admission(self):
+        # Separate process: packaged runtime modules must not contaminate other tests.
+        probe = r'''
+import copy, os, sys
+from pathlib import Path
+root = Path(os.environ['ACTIONS_PROVIDER_RUNTIME_ROOT']).resolve()
+import actions
+actions.__path__.insert(0, str(root / 'actions'))
+import actions.server
+from actions.server import _rcc_provider_plan as plan, _rcc_runtime_adapter as runtime
+from actions.server.deployments import package_revision_compiler as compiler, source_manifest
+from actions.server.vendored_deps.action_package_handling import create_conda_contents_from_package_yaml_contents as rewrite
+import yaml
+assert actions.server.__version__ == '1.2.0'
+for module in [actions.server, plan, runtime, compiler]:
+    assert Path(module.__file__).resolve().is_relative_to(root), module.__file__
+package = yaml.safe_load(sys.stdin.read())
+for shape in ['shorthand', 'layers']:
+    data = copy.deepcopy(package)
+    if shape == 'layers':
+        deps = data['rcc']['dependencies']
+        data['rcc'] = {'schema-version': 1, 'layers': [
+            {'provider': 'rattler', 'channels': ['conda-forge'], 'packages': deps['conda-forge']},
+            {'provider': 'uv', 'packages': deps['pypi']}]}
+    requirements = plan.validate_provider_plan(data)
+    assert rewrite(Path('package.yaml'), data) == data
+    def admit(value):
+        entries = [source_manifest.SuppliedSourceEntry('package.yaml', 'file', yaml.safe_dump(value).encode(), 0o644),
+                   source_manifest.SuppliedSourceEntry('tests/test_check.py', 'file', b'def test_ok(): pass\n', 0o644)]
+        return compiler._validate_package_inputs(compiler.snapshot_source_entries(entries, protected_input_names=()))
+    try:
+        admit(data)
+    except ValueError as error:
+        assert 'metadata fields are unsupported' in str(error)
+    else:
+        raise AssertionError('managed compiler unexpectedly admitted local version metadata')
+    del data['version']
+    assert admit(data) == requirements
+bad = copy.deepcopy(package)
+bad['rcc']['dependencies'] = ['python=3.12.15', {'pip': ['requests==2.32.5']}]
+try:
+    plan.validate_provider_plan(bad)
+except ValueError:
+    pass
+else:
+    raise AssertionError('Actions admitted robot dependency list')
+assert runtime.verify_rcc_version(Path(os.environ['ACTIONS_RUNTIME_RCC_BINARY'])) == 'v18.20.0'
+print('Released Actions 1.2.0: shorthand/layers rewrite, compiler metadata limits, robot-list rejection and RCC admission passed')
+'''
+        with tempfile.TemporaryDirectory() as directory:
+            env = dict(os.environ, ACTIONS_HOME=directory,
+                       ACTIONS_RUNTIME_RCC_BINARY=shutil.which('rcc') or '')
+            result = subprocess.run([sys.executable, '-c', probe], input=examples()[2],
+                                    env=env, capture_output=True, text=True, timeout=60)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

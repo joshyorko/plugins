@@ -108,7 +108,7 @@ rcc task script -r robot.yaml --silent -- pytest tests -v
 
 Common fixes:
 - Add missing packages to `conda.yaml` or `package.yaml`.
-- Keep PyPI packages in the selected uv/pip layer. `pip:` is legacy syntax; native dependencies can live in a Conda owner alongside PyPI packages. See [provider selection](../../rcc-core/references/package-providers.md).
+- Keep PyPI packages in the selected uv/pip layer. `pip:` groups PyPI packages in legacy lists and schema-v1 robot shorthand; `rcc.package-managers.pypi` selects the guarded installer; native dependencies can live in a Conda owner alongside PyPI packages. See [provider selection](../../rcc-core/references/package-providers.md).
 - Rebuild after changing dependencies: `rcc ht vars -r robot.yaml`.
 - For `robocorp.browser`, verify post-install steps such as `python -m robocorp.browser install chromium --isolated`. Use `rfbrowser init` only for Robot Framework Browser projects.
 
