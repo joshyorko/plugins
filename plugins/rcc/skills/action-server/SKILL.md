@@ -30,7 +30,7 @@ Use this skill for ACTIONS package authoring, debugging, and container deploymen
 ## First Inspection
 
 1. Locate `package.yaml`, action modules such as `my_actions.py`, `src/**`, `tests/**`, and `.action-server/` or datadir settings if present.
-2. Inspect dependencies, `pythonpath`, `dev-dependencies`, and `dev-tasks` before changing action code.
+2. Inspect dependencies, `pythonpath`, `dev-dependencies`, and `dev-tasks` before changing action code. For guarded RCC providers, read the [Actions mapping shape and release admission limits](../rcc-core/references/package-providers.md#actions-package-shape-and-admission); do not copy robot dependency lists into `package.yaml`.
 3. Check secrets and typed inputs/outputs before writing sample payloads.
 4. Validate local endpoints only when Action Server is installed and intended for the project.
 5. For container work, inspect the existing Dockerfile, Compose config, runtime release, action-library imports, datadir mounts, and browser/system dependencies before adapting the bundled starter.

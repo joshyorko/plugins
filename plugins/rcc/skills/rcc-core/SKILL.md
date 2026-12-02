@@ -16,24 +16,24 @@ Use this skill when the task is about RCC itself rather than a specific RCC-back
 
 ## Choose package providers
 
-Keep working environments by default. Python/PyPI-only uses `uv-runtime` + `uv`; Conda-managed Python/native packages can compose `rattler` + `uv`. PyPI packages do not require switching to pip. Read the [provider decision tree, guarded examples and tool/task pin rules](references/package-providers.md) before migrating; preserve exact pins and post-install hooks.
+Keep working environments by default. Python/PyPI-only uses `uv-runtime` + `uv`; Conda-managed Python/native packages can compose `rattler` + `uv`. PyPI packages do not require switching to pip. Read the [provider decision tree, guarded examples and tool/task pin rules](references/package-providers.md) before migrating; preserve application pins and hooks, but audit redundant installer packages.
 
 ## Experimental Rattler package plans (RCC v18.20.0+)
 
-Rattler is opt-in for new Conda plans. The scalar guard `dependencies: rcc-provider-plan-v1` enables the `rcc.schema-version: 1` plan and ordered `rcc.layers`; without it, existing manifests retain their default provider and legacy decoding. For a robot, follow the [Rattler quickstart](../rcc-robots/SKILL.md#rattler-quickstart-rcc-v18200). For direct RCC use with `package.yaml`, the equivalent dependency section is:
+Rattler is opt-in for new Conda plans. The scalar guard `dependencies: rcc-provider-plan-v1` enables the `rcc.schema-version: 1` plan; prefer `rcc.package-managers` shorthand for ordinary manifests and explicit `rcc.layers` for advanced tool pins/locks; without it, existing manifests retain their default provider and legacy decoding. For a robot, follow the [Rattler quickstart](../rcc-robots/SKILL.md#rattler-quickstart-rcc-v18200). For direct RCC use with `package.yaml`, the equivalent dependency section is:
 
 ```yaml
 dependencies: rcc-provider-plan-v1
 rcc:
   schema-version: 1
-  package-managers: {conda: rattler, pypi: pip}
+  package-managers: {conda: rattler, pypi: uv}
   channels: [conda-forge]
   dependencies:
-    conda-forge: [python=3.12.15, pip=25.0.1, zlib=1.3.2]
+    conda-forge: [python=3.12.15, zlib=1.3.2]
     pypi: [requests==2.32.5]
 ```
 
-RCC v18.20.0 accepts this shorthand directly. Using it through Actions requires support in both its package compiler and its executable admission checks.
+RCC v18.20.0 accepts this Actions-shaped mapping directly; robot `conda.yaml` uses a list with nested `pip:` groups, which do not select the installer. Using it through Actions requires support in both its package compiler and its executable admission checks.
 
 When the first Rattler layer runs, released RCC extracts its embedded helper and verifies the private executable copy. Keep `ROBOCORP_HOME/rattler-cache` writable only by the builder and trusted administrators. Choose micromamba for packages that require Conda link scripts, which Rattler disables. For an operator-supplied helper, follow the [verified native tool override instructions](https://github.com/joshyorko/rcc/blob/v18.20.0/docs/package-providers.md#operator-selected-native-tools).
 

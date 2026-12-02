@@ -11,11 +11,11 @@ Retain ownership of `robot.yaml`, `conda.yaml`, holotree, freeze files, task run
 
 ## Choose package providers
 
-Keep working environments by default. Python/PyPI-only uses `uv-runtime` + `uv`; Conda-managed Python/native packages can compose `rattler` + `uv`. PyPI packages do not require switching to pip. Read the [provider decision tree, guarded examples and tool/task pin rules](../rcc-core/references/package-providers.md) before migrating; preserve exact pins and post-install hooks.
+Keep working environments by default. Python/PyPI-only uses `uv-runtime` + `uv`; Conda-managed Python/native packages can compose `rattler` + `uv`. PyPI packages do not require switching to pip. Read the [provider decision tree, guarded examples and tool/task pin rules](../rcc-core/references/package-providers.md) before migrating; preserve application pins and hooks, but audit redundant installer packages.
 
 ## Rattler quickstart (RCC v18.20.0+)
 
-This intentionally pip-based, opt-in mixed example is retained with its original qualification evidence. For a new migration, select the installer using the decision tree above. Existing manifests keep their default provider; add the guard only when deliberately adopting the experimental provider plan. The RCC v18.20.0 schema and qualification notes are in [upstream provider guidance](https://github.com/joshyorko/rcc/blob/v18.20.0/docs/package-providers.md#experimental-package-providers).
+For a new Conda/PyPI robot, prefer Rattler+uv schema-v1 shorthand. The `pip:` group below lists PyPI packages; `pypi: uv` selects the installer. Rattler supplies Python/native packages, so this is not uv-native (`uv-runtime`+`uv`). No task uv or pip package is needed for this example. Existing manifests keep their default provider; add the guard only when deliberately adopting the experimental provider plan. The RCC v18.20.0 schema and qualification notes are in [upstream provider guidance](https://github.com/joshyorko/rcc/blob/v18.20.0/docs/package-providers.md#experimental-package-providers).
 
 `robot.yaml`:
 
@@ -33,12 +33,13 @@ artifactsDir: output
 dependencies: rcc-provider-plan-v1
 rcc:
   schema-version: 1
-  layers:
-    - provider: rattler
-      channels: [conda-forge]
-      packages: [python=3.12.15, pip=25.0.1, zlib=1.3.2]
-    - provider: pip
-      packages: [requests==2.32.5]
+  package-managers: {conda: rattler, pypi: uv}
+  channels: [conda-forge]
+  dependencies:
+    - python=3.12.15
+    - zlib=1.3.2
+    - pip:
+        - requests==2.32.5
 ```
 
 `tasks.py`:
@@ -52,9 +53,13 @@ assert requests.__version__ == "2.32.5", requests.__version__
 print(f"requests={requests.__version__} zlib={zlib.ZLIB_RUNTIME_VERSION}")
 ```
 
-From the project directory, build and run the task with `rcc run -r robot.yaml -t Check`. Successful output includes `requests=2.32.5` and `zlib=1.3.2`. RCC layers run in order, and pip targets the Python staged by Rattler. `conda-forge` resolves through RCC's configured HTTPS channel alias; see `$rcc-core` for proxy, CA, cache ownership, helper acquisition, and failure diagnostics.
+From the project directory, build and run the task with `rcc run -r robot.yaml -t Check`. Successful output includes `requests=2.32.5` and `zlib=1.3.2`. RCC normalizes shorthand into ordered layers, and uv targets the Python staged by Rattler. `conda-forge` resolves through RCC's configured HTTPS channel alias; see `$rcc-core` for proxy, CA, cache ownership, helper acquisition, and failure diagnostics.
 
-Verified on Linux amd64 with released RCC v18.20.0 and a fresh private `ROBOCORP_HOME`. The command `rcc run -r robot.yaml -t Check` printed `requests=2.32.5 zlib=1.3.2` and exited 0.
+See the [provider reference](../rcc-core/references/package-providers.md#sources-and-evaluation) for qualification limits.
+
+### Historical Rattler+pip qualification
+
+The earlier explicit-layer quickstart used a Rattler owner with `channels: [conda-forge]` and `packages: [python=3.12.15, pip=25.0.1, zlib=1.3.2]`, followed by a `pip` layer with `packages: [requests==2.32.5]`. It ran the same robot/task above on Linux amd64 with released RCC v18.20.0 and a fresh private `ROBOCORP_HOME`; `rcc run -r robot.yaml -t Check` printed `requests=2.32.5 zlib=1.3.2` and exited 0. This receipt belongs to that pip plan, not the modern uv shorthand. Pip must be staged by the owner at `25.0.1`, the only pip provider version admitted in RCC v18.20.0; choosing pip does not install it automatically.
 
 ## First Inspection
 
@@ -71,7 +76,7 @@ For an empty-directory request, start with the [new robot recipe](references/rcc
 - Run or request `rcc ht vars -r robot.yaml` first when startup fails; it separates RCC/holotree resolution from Python/task failures.
 - For host/RCC health before a `robot.yaml` project exists, prefer `rcc diagnostics --quick --json` and `$rcc-core`.
 - Prefer `environmentConfigs` with platform freeze fallbacks for reproducible contained automation. Use single `condaConfigFile` only for simple local work.
-- For uv-native environments, preserve the exact declared Python and uv versions. RCC v18.18+ isolates inherited `UV_*` settings, uses `UV_NO_CONFIG=1`, disables implicit Python downloads after staging, and requires dependency inventory plus strict checks before recording layers.
+- For uv-native environments, preserve the exact declared Python and provider tool pins; audit a separate task uv package only when migrating providers, as described above. RCC v18.18+ isolates inherited `UV_*` settings, uses `UV_NO_CONFIG=1`, disables implicit Python downloads after staging, and requires dependency inventory plus strict checks before recording layers.
 - Environment Artifact publication remains opt-in. Keep the source environment, immutable Artifact, provider, consumer-local materialization, and execution receipt separate; do not add remote publication to a baseline robot template.
 - Use RCC environment commands for Python checks, not host Python.
 - Keep helper scripts that need robot dependencies behind `rcc task script` or a declared `robot.yaml` task, especially in CI.
