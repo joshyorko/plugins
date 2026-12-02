@@ -1,11 +1,11 @@
 ---
 name: action-server
-description: Use when authoring or debugging ACTIONS packages, package.yaml, actions-core, actions-runtime, MCP, secrets, tests, or Docker/Compose builds and deployments.
+description: Use when auditing, upgrading, optimizing, authoring, or debugging an existing Action Server repository, package.yaml, actions-core, actions-runtime, native MCP catalog tools, tests, or Docker/Compose builds.
 ---
 
 # Action Server
 
-Use this skill for ACTIONS package authoring, debugging, and container deployment. The owning source is `joshyorko/actions`; the runtime and action library are `actions-runtime` and `actions-core` on PyPI.
+Use this skill to audit and upgrade existing Action Server packages and to author, debug, or containerize Action packages. The owning source is `joshyorko/actions`; the runtime and action library are `actions-runtime` and `actions-core` on PyPI.
 
 ## Scope
 
@@ -26,6 +26,12 @@ Use this skill for ACTIONS package authoring, debugging, and container deploymen
 - The `rcc` plugin's bootstrapper is an opt-in Action package hosted by pinned Actions Runtime `/mcp`; it is intentionally not auto-registered in plugin manifests so unrelated sessions do not fail when the local runtime is stopped. Read `../../docs/dogfood-and-upgrade-guide.md` before starting or registering it.
 - Runtime startup requires an API key (`bootstrapper_runtime.py start`, foreground `serve`, or the optional Linux `systemd-install` user service helper). Register the MCP client explicitly with a user-level secret store or environment-backed bearer header (for example `codex mcp add rcc-bootstrapper --url http://127.0.0.1:8765/mcp --bearer-token-env-var RCC_BOOTSTRAPPER_API_KEY`).
 - Separate writable approved roots (`--approved-root`) from executable trusted roots (`--trusted-root`). A caller must request per-run trust, and code runs only inside a server-configured trusted root.
+
+## Modernize an existing package
+
+Start with the [inspection and qualification workflow](references/modernize-existing-package.md). For an audit request, inspect the package and deployment and return an evidence-backed plan. For an implementation request, preserve working configurations by default and change the smallest boundary that delivers the stated benefit. Use `$rcc-core` for provider selection and trust and `$rcc-workitems` for SDK adapter and queue semantics.
+
+Check the [published pins and native capabilities](references/native-capabilities.md), then compare full and compact listings with the [MCP catalog workflow](references/mcp-catalog.md). Prove changes through the installed entry point using disposable existing packages and report `PASS`, `FAIL`, or `NOT TESTED` for each check.
 
 ## First Inspection
 
@@ -49,4 +55,4 @@ Use this skill for ACTIONS package authoring, debugging, and container deploymen
 - `assets/container/package.yaml`: pinned ACTIONS package v2 starter.
 - `../../bootstrapper/`: canonical bundled `rcc-actions-bootstrapper` Action package served via Actions Runtime `/mcp`.
 - `../../docs/adr-0001-actions-bootstrapper-mcp.md`, `../../docs/capability-and-version-matrix.md`, and `../../docs/dogfood-and-upgrade-guide.md`: architecture decisions, fail-closed SHA-256 release pin matrix, and `/mcp` dogfood workflow.
-- `../rcc/references/source-map.md`: repository source evidence; use the container reference for current PyPI runtime pins.
+- `../rcc/references/source-map.md`: repository source evidence; use the release matrix for Runtime 1.2.0 pins.

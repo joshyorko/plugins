@@ -10,6 +10,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import yaml
+
 
 PLUGIN = Path(__file__).resolve().parents[1]
 SKILLS = PLUGIN / "skills"
@@ -96,6 +98,7 @@ class RecipeContractTests(unittest.TestCase):
             "Run robot": "../rcc-robots/references/rcc-command-recipes.md#recipe-run-robot",
             "Debug environment": "../rcc-robots/references/troubleshooting-validation.md#recipe-debug-environment",
             "CI/cache troubleshooting": "../rcc-ci-maintenance/references/environment-artifact-ci.md#recipe-cicache-troubleshooting",
+            "Upgrade an existing Action Server package": "../action-server/references/modernize-existing-package.md",
         }
         for phrase, target in expected.items():
             with self.subTest(phrase=phrase):
@@ -163,8 +166,23 @@ class RecipeContractTests(unittest.TestCase):
                 else:
                     index += 1
 
+    def test_action_server_prompt_routes_to_canonical_workflow(self) -> None:
+        skill = SKILLS / "action-server"
+        skill_text = (skill / "SKILL.md").read_text()
+        frontmatter = yaml.safe_load(skill_text.split("---", 2)[1])
+        self.assertEqual(frontmatter["name"], "action-server")
+        prompts = SKILLS / "rcc/references/agent-prompt-examples.md"
+        agent = yaml.safe_load((skill / "agents/openai.yaml").read_text())
+        self.assertIn(agent["interface"]["default_prompt"], prompts.read_text())
+        self.assertIn("references/modernize-existing-package.md", markdown_links(skill_text))
+
     def test_local_markdown_links_resolve(self) -> None:
-        documents = [ROUTER, TLDR, README]
+        action_references = SKILLS / "action-server/references"
+        documents = [ROUTER, TLDR, README, *(
+            action_references / name for name in (
+                "modernize-existing-package.md", "mcp-catalog.md", "native-capabilities.md",
+            )
+        )]
         documents.extend(SKILLS / path for path in RECIPES)
         for document in documents:
             for target in markdown_links(document.read_text(encoding="utf-8")):

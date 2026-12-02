@@ -1,4 +1,4 @@
 interface:
   display_name: "Action Server"
-  short_description: "Action packages, MCP, secrets, and Docker/Compose deployment."
-  default_prompt: "Use $action-server for joshyorko/actions packages, package.yaml v2, PyPI actions-core and actions-runtime, OpenAPI/MCP validation, secrets, dev tasks, and Docker/Compose builds and deployments."
+  short_description: "Audit and upgrade Action Server packages and MCP tools."
+  default_prompt: "Use $action-server to upgrade this package.yaml, evaluate native catalog discovery and other Runtime capabilities, and optimize this repository without breaking its existing functionality."
