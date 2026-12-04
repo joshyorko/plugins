@@ -1,0 +1,6 @@
+{
+  "name": "luna-factory-t3",
+  "version": "0.1.0",
+  "description": "Luna Factory's canonical orchestration policy on T3 Code's native durable workflows.",
+  "kind": "standalone"
+}
