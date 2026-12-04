@@ -60,6 +60,18 @@
       ]
     },
     {
+      "name": "luna-factory-t3",
+      "source": "./plugins/luna-factory-t3",
+      "description": "Luna Factory's canonical orchestration policy on T3 Code's native durable workflows.",
+      "category": "development",
+      "tags": [
+        "luna",
+        "t3-code",
+        "orchestration",
+        "verification"
+      ]
+    },
+    {
       "name": "rcc",
       "source": "./plugins/rcc",
       "description": "RCC & Actions Runtime skills plus opt-in Actions/Robot Bootstrapper MCP package for Environment Artifacts, providers, trust, coordination, automation projects, Robot/RPA Framework, work items, Action Server, CI, and optional offline Tealdeer quick reference.",

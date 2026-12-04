@@ -63,6 +63,18 @@
       ]
     },
     {
+      "name": "luna-factory-t3",
+      "category": "Developer Tools",
+      "claude_category": "development",
+      "description": "Luna Factory's canonical orchestration policy on T3 Code's native durable workflows.",
+      "tags": [
+        "luna",
+        "t3-code",
+        "orchestration",
+        "verification"
+      ]
+    },
+    {
       "name": "rcc",
       "category": "Developer Tools",
       "claude_category": "development",
