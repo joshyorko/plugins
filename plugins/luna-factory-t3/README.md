@@ -44,3 +44,23 @@ Use Workflows to see receipts, open the owner thread and answer the local candid
 Workers commit only to their T3 worktrees. The owner integrates them in its own worktree. The workflow requires a clean exact-head verification receipt and per-criterion acceptance before asking to create a run-specific local branch. Git compare-and-swap makes that write retry-safe, including when Git writes the ref before T3 records the result. Existing conflicting refs are preserved. Starting the same key twice returns one run. Git commits inside isolated agent worktrees may be retried by T3 if an agent turn crashes. There is no exactly-once guarantee for arbitrary agent-side effects.
 
 Use only registered, trusted local Git projects and checks with understood effects. The workflow requests managed T3 execution and uses the project's worktree setup. Set `runtimeMode` to `approval-required` if the project requires per-tool approvals. Agent roles rely on the provider sandbox and cooperative policy. T3's native model and effort configuration can be inspected separately from effective provider telemetry. Keep previous workflow versions registered while their runs are unfinished.
+
+## Install V2 beside V1 (opt in)
+
+The default installer and `$luna-factory-t3` invocation remain V1. To install only the versioned V2 workflow and its two fixed Git helpers from one exact revision:
+
+```sh
+./plugins/luna-factory-t3/install.sh --v2 "$(git rev-parse HEAD)"
+t3 workflow list --json
+```
+
+V2 is a separate version 2 `luna-factory-v2` workflow; it does not replace the skill or `luna-factory.ts`. Its payload wraps the objective under `input`. Use an empty `authorizedWritePaths` list with `finish: "report"`; candidate requests require literal authorized paths. The workflow freezes the canonical input and authority digests, reserves the logical key in native T3.store, and invokes its execution under a digest-specific native key. A second native run for the same logical key cannot take over the reservation; resume the owning run instead. Give each outer start a fresh `--key`: T3 does not expose the caller's transport key to workflow code, so a repeated raw key can be coalesced before the logical CAS sees the new payload.
+
+```sh
+payload=$(jq -cn --arg project "$(pwd -P)" --arg base "$(git rev-parse HEAD)" '{input:{project:$project,logicalKey:"parser-audit-1",objective:"Check the parser acceptance criteria",generation:1,acceptance:[{id:"A1",text:"The parser preserves empty records"}],authorizedWritePaths:[],predicates:[{id:"a1-base-diff",criterion:"A1",kind:"git.diff-check",baseCommit:$base}],finish:"report",base:$base}}')
+t3 workflow start luna-factory-v2 --key parser-audit-1 --input "$payload" --json
+```
+
+Before semantic review, report mode reobserves every fixed read-only predicate at the frozen subject. A false, unknown, stale, or incomplete proof ends the report without a semantic reviewer. When every fixed proof passes, the same owner judges the supplied subject, objective, complete criterion/predicate bindings, and trusted per-criterion proof data. That judgment must not run or request commands and must return unproved when the supplied evidence is insufficient.
+
+The installed native agent API does not expose enforceable writer boundaries or descendant-cessation evidence. Candidate mode therefore reports this missing obligation before any agent dispatch. V2 runs as read-only and leaves candidate retention blocked. See the [qualification record](docs/v2-work.md#review-status) for the runtime evidence and writer gate.
