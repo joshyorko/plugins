@@ -1,7 +1,7 @@
 {
   "name": "rcc",
   "version": "0.6.1",
-  "description": "RCC & Actions Runtime skills plus opt-in Actions/Robot Bootstrapper MCP package for Environment Artifacts, providers, trust, coordination, robots, Robot/RPA Framework, work items, Action Server, CI, and optional offline Tealdeer quick reference.",
+  "description": "RCC & Actions Runtime skills plus an opt-in keyless-on-loopback Actions/Robot Bootstrapper MCP package for Environment Artifacts, providers, trust, coordination, robots, work items, Action Server, CI, and offline Tealdeer reference.",
   "author": {
     "name": "Josh Yorko",
     "email": "joshua.yorko@gmail.com",
@@ -33,7 +33,7 @@
   "interface": {
     "displayName": "RCC Automation",
     "shortDescription": "RCC skills + opt-in Bootstrapper MCP",
-    "longDescription": "Skills for RCC environments, providers, trust, robots, work items, CI maintenance, and Actions Runtime 1.2.0 package modernization. Includes the opt-in Actions/Robot Bootstrapper MCP package and an optional offline Tealdeer reference.",
+    "longDescription": "Skills for RCC environments, providers, trust, robots, work items, CI maintenance, and Actions Runtime 1.2.0 package modernization. Includes the opt-in Actions/Robot Bootstrapper MCP package, keyless on literal loopback with explicit keyed mode for remote access, and an offline Tealdeer reference.",
     "developerName": "Josh Yorko",
     "category": "Developer Tools",
     "capabilities": [

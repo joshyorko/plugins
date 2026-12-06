@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """End-to-end release dogfood and golden-path verifier for plugins/rcc/bootstrapper.
 
-Exercises against the real Actions Runtime 1.1.1 over HTTP /mcp with Bearer authorization:
+Exercises against the real Actions Runtime 1.1.1 over HTTP /mcp in both local
+keyless-loopback and explicit Bearer-key modes:
 1. Fail-closed binary SHA-256 verification before launching action-server.
 2. Unauthenticated /mcp rejection probe (401/403) + authenticated MCP handshake:
    initialize -> notifications/initialized -> tools/list -> resources/list -> prompts/list.
@@ -12,7 +13,7 @@ Exercises against the real Actions Runtime 1.1.1 over HTTP /mcp with Bearer auth
    bootstrapper_plan -> bootstrapper_scaffold -> bootstrapper_validate -> bootstrapper_run -> bootstrapper_status -> bootstrapper_results.
 6. Controlled Failure Diagnosis & Retry:
    bootstrapper_run(simulate_failure=True) -> verify non-zero exit is reported as failed -> bootstrapper_results(query="failure_diagnosis") -> retry to succeeded.
-7. Runtime 1.1.1 Native Surfaces (on Linux with --api-key):
+7. Runtime 1.1.1 Native Surfaces (optional Canvas and Managed Work Items checks in keyed mode):
    - Native Action Canvas MCP tool (capability_discover)
    - Managed Work Items HTTP API (/api/managed-work-items/v1/schema, /capabilities, and unauthenticated 401 rejection).
 8. Coordinated SQLite backup & clean owned runtime stop.
@@ -504,6 +505,107 @@ def run_dogfood_suite(
         finally:
             stopped = stop_owned_runtime(datadir=datadir)
 
+        # Prove the default local loopback experience against the same pinned native Runtime.
+        noauth_root = tmp_root / "noauth-workspace"
+        noauth_root.mkdir()
+        noauth_datadir = tmp_root / "noauth-datadir"
+        noauth_port = _find_free_port()
+        noauth_started = start_owned_runtime(
+            datadir=noauth_datadir,
+            host="127.0.0.1",
+            port=noauth_port,
+            approved_roots=[noauth_root],
+            trusted_roots=[noauth_root],
+            no_api_key=True,
+            package_dir=package_dir,
+            runtime_binary=runtime_binary,
+            rcc_binary=rcc_binary,
+            runtime_home=tmp_root / "noauth-runtime-home",
+            robocorp_home=tmp_root / "noauth-ROBOCORP_HOME",
+            expected_package_sha256=candidate_package_sha256,
+            startup_timeout=300.0 if sys.platform == "win32" else 90.0,
+        )
+        noauth_url = f"http://127.0.0.1:{noauth_port}/mcp"
+        try:
+            noauth_smoke = run_mcp_smoke(mcp_url=noauth_url, api_key=None)
+            noauth_client = McpHttpClient(noauth_url, api_key=None, timeout=60.0)
+            noauth_client.request(
+                "initialize",
+                {
+                    "protocolVersion": "2025-03-26",
+                    "capabilities": {},
+                    "clientInfo": {"name": "rcc-bootstrapper-keyless-dogfood", "version": "0.6.0"},
+                },
+            )
+            noauth_client.request("notifications/initialized", {}, is_notification=True)
+            noauth_dir = noauth_root / "dogfood-basic-action"
+            noauth_plan = _extract_tool_json(
+                noauth_client.request(
+                    "tools/call",
+                    {
+                        "name": "bootstrapper_plan",
+                        "arguments": {"project_kind": "action", "template": "workflow-producer-consumer", "target_dir": str(noauth_dir)},
+                    },
+                )
+            )
+            noauth_scaffold = _extract_tool_json(
+                noauth_client.request(
+                    "tools/call",
+                    {
+                        "name": "bootstrapper_scaffold",
+                        "arguments": {"project_kind": "action", "template": "workflow-producer-consumer", "target_dir": str(noauth_dir)},
+                    },
+                )
+            )
+            noauth_validate = _extract_tool_json(
+                noauth_client.request(
+                    "tools/call",
+                    {"name": "bootstrapper_validate", "arguments": {"project_kind": "action", "project_dir": str(noauth_dir)}},
+                )
+            )
+            noauth_run = _extract_tool_json(
+                noauth_client.request(
+                    "tools/call",
+                    {
+                        "name": "bootstrapper_run",
+                        "arguments": {
+                            "project_kind": "action",
+                            "project_dir": str(noauth_dir),
+                            "target_name": "producer",
+                            "work_items_json": json.dumps([{"order_id": "KEYLESS-101", "amount": 42}]),
+                            "trust_project": True,
+                        },
+                    },
+                )
+            )
+            noauth_run_rec = noauth_run.get("result") or {}
+            assert noauth_plan.get("error") is None, f"Keyless plan failed: {noauth_plan}"
+            assert noauth_scaffold.get("error") is None, f"Keyless scaffold failed: {noauth_scaffold}"
+            assert (noauth_validate.get("result") or {}).get("valid") is True, f"Keyless validation failed: {noauth_validate}"
+            assert noauth_run_rec.get("state") == "succeeded", f"Keyless run failed: {noauth_run}"
+        finally:
+            noauth_stopped = stop_owned_runtime(datadir=noauth_datadir)
+
+        noauth_receipt = {
+            "auth_mode": noauth_started["instance"]["auth_mode"],
+            "runtime_version": noauth_started["instance"]["runtime_version"],
+            "mcp_handshake": "passed",
+            "authorization_header": "omitted",
+            "discovered_tool_names": noauth_smoke["discovered_tool_names"],
+            "discovered_resource_uris": noauth_smoke["discovered_resource_uris"],
+            "discovered_resource_template_uris": noauth_smoke["discovered_resource_template_uris"],
+            "discovered_prompt_names": noauth_smoke["discovered_prompt_names"],
+            "bootstrapper_discover": "passed",
+            "golden_path": {
+                "template": "workflow-producer-consumer",
+                "plan": "passed",
+                "scaffold": "passed",
+                "validate": "passed",
+                "run_state": noauth_run_rec.get("state"),
+            },
+            "stop_status": noauth_stopped,
+        }
+
         backup_receipt = coordinated_sqlite_backup(datadir, label="post-dogfood")
 
         receipt: dict[str, Any] = {
@@ -578,6 +680,7 @@ def run_dogfood_suite(
                 "retry_state": (retry_run.get("result") or {}).get("state"),
             },
             "native_runtime_1_1_1_surfaces": native_surfaces,
+            "keyless_loopback_dogfood": noauth_receipt,
             "lifecycle_and_backup": {
                 "stop_status": stopped,
                 "sqlite_backup_files": backup_receipt.get("files"),

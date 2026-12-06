@@ -358,24 +358,115 @@ class BootstrapperUnitAndSecurityTests(unittest.TestCase):
                 )
             self.assertEqual(ctx.exception.code, "port_occupied_by_unrelated_process")
 
-    def test_runtime_start_requires_authentication_before_binary_launch(self) -> None:
+    def test_runtime_start_defaults_to_unauthenticated_literal_loopback(self) -> None:
         import bootstrapper_runtime
 
         old_key = os.environ.pop("RCC_BOOTSTRAPPER_API_KEY", None)
         try:
-            for key in (None, "   "):
-                with self.assertRaises(PolicyViolationError) as ctx:
-                    bootstrapper_runtime.start_owned_runtime(
-                        datadir=self.datadir,
-                        approved_roots=[self.approved_root],
-                        api_key=key,
-                        runtime_binary="/missing/runtime",
-                        rcc_binary="/missing/rcc",
-                    )
-                self.assertEqual(ctx.exception.code, "runtime_api_key_required")
+            with (
+                patch.object(bootstrapper_runtime, "_is_port_open", return_value=False),
+                patch.object(bootstrapper_runtime, "verify_binary_before_execution", side_effect=[("/runtime", "a" * 64), ("/rcc", "b" * 64)]),
+                patch.object(bootstrapper_runtime, "inspect_binary_health", return_value=SimpleNamespace(version="1.1.1")),
+            ):
+                launch = bootstrapper_runtime._prepare_runtime_launch(
+                    datadir=self.datadir,
+                    approved_roots=[self.approved_root],
+                    runtime_binary="/runtime",
+                    rcc_binary="/rcc",
+                )
+            self.assertNotIn("--api-key", launch["cmd"])
+            self.assertEqual(bootstrapper_runtime._build_instance_metadata(launch, 123)["auth_mode"], "loopback-no-auth")
         finally:
             if old_key is not None:
                 os.environ["RCC_BOOTSTRAPPER_API_KEY"] = old_key
+
+    def test_runtime_start_rejects_unauthenticated_non_loopback_before_state_or_binary_access(self) -> None:
+        import bootstrapper_runtime
+
+        old_key = os.environ.pop("RCC_BOOTSTRAPPER_API_KEY", None)
+        try:
+            for host in ("0.0.0.0", "192.0.2.10", "localhost", "::"):
+                with self.subTest(host=host), patch.object(bootstrapper_runtime, "verify_binary_before_execution") as verify:
+                    with self.assertRaises(PolicyViolationError) as ctx:
+                        bootstrapper_runtime._prepare_runtime_launch(
+                            datadir=self.tmp_root / f"data-{host.replace(':', '_')}",
+                            host=host,
+                            approved_roots=[self.approved_root],
+                            runtime_binary="/missing/runtime",
+                            rcc_binary="/missing/rcc",
+                        )
+                    self.assertEqual(ctx.exception.code, "api_key_required_for_non_loopback")
+                    verify.assert_not_called()
+        finally:
+            if old_key is not None:
+                os.environ["RCC_BOOTSTRAPPER_API_KEY"] = old_key
+
+    def test_runtime_start_refuses_to_adopt_owned_instance_with_different_auth_mode(self) -> None:
+        import bootstrapper_runtime
+
+        with (
+            patch.object(bootstrapper_runtime, "_reconcile_stale_metadata", return_value=False),
+            patch.object(
+                bootstrapper_runtime,
+                "inspect_owned_instance",
+                return_value={"state": "running", "metadata": {"host": "127.0.0.1", "port": 8765, "auth_mode": "api-key"}},
+            ),
+            patch.object(bootstrapper_runtime, "verify_binary_before_execution") as verify,
+        ):
+            with self.assertRaises(PolicyViolationError) as ctx:
+                bootstrapper_runtime._prepare_runtime_launch(
+                    datadir=self.datadir,
+                    approved_roots=[self.approved_root],
+                )
+        self.assertEqual(ctx.exception.code, "owned_instance_auth_mode_mismatch")
+        verify.assert_not_called()
+
+    def test_systemd_default_is_keyless_and_existing_key_requires_explicit_mode_switch(self) -> None:
+        import bootstrapper_runtime
+
+        unit_dir = self.tmp_root / "systemd-user"
+        env_file = self.tmp_root / "service.env"
+        with patch.object(bootstrapper_runtime.sys, "platform", "linux"):
+            rendered = bootstrapper_runtime.install_systemd_service(
+                datadir=self.datadir,
+                unit_dir=unit_dir,
+                env_file=env_file,
+                approved_roots=[self.approved_root],
+                print_only=True,
+            )
+            self.assertEqual(rendered["auth_mode"], "loopback-no-auth")
+            self.assertEqual(rendered["codex_mcp_add_command"], "codex mcp add rcc-bootstrapper --url http://127.0.0.1:8765/mcp")
+
+            installed = bootstrapper_runtime.install_systemd_service(
+                datadir=self.datadir,
+                unit_dir=unit_dir,
+                env_file=env_file,
+                approved_roots=[self.approved_root],
+            )
+            self.assertEqual(installed["auth_mode"], "loopback-no-auth")
+            self.assertFalse(env_file.exists())
+            self.assertEqual(bootstrapper_runtime._read_env_file_key(env_file, "RCC_BOOTSTRAPPER_API_KEY"), None)
+
+            env_file.parent.mkdir(parents=True, exist_ok=True)
+            bootstrapper_runtime._write_private_env_file(env_file, {"RCC_BOOTSTRAPPER_API_KEY": "existing-key"})
+            preserved = bootstrapper_runtime.install_systemd_service(
+                datadir=self.datadir,
+                unit_dir=unit_dir,
+                env_file=env_file,
+                approved_roots=[self.approved_root],
+            )
+            self.assertEqual(preserved["auth_mode"], "api-key")
+            self.assertEqual(bootstrapper_runtime._read_env_file_key(env_file, "RCC_BOOTSTRAPPER_API_KEY"), "existing-key")
+            switched = bootstrapper_runtime.install_systemd_service(
+                datadir=self.datadir,
+                unit_dir=unit_dir,
+                env_file=env_file,
+                approved_roots=[self.approved_root],
+                no_api_key=True,
+            )
+            self.assertEqual(switched["auth_mode"], "loopback-no-auth")
+            self.assertEqual(bootstrapper_runtime._read_env_file_key(env_file, "RCC_BOOTSTRAPPER_API_KEY"), "existing-key")
+            self.assertIn("Environment=RCC_BOOTSTRAPPER_API_KEY=", Path(switched["unit_path"]).read_text())
 
     def test_windows_runtime_liveness_and_identity_do_not_send_signals(self) -> None:
         import bootstrapper_runtime as runtime
@@ -602,14 +693,14 @@ class BootstrapperUnitAndSecurityTests(unittest.TestCase):
                 self.assertEqual(ctx_root.exception.code, "approved_root_required")
 
                 # Missing API key fails closed
-                with self.assertRaises(PolicyViolationError) as ctx_key:
-                    bootstrapper_runtime.install_systemd_service(
-                        datadir=self.datadir,
-                        unit_dir=unit_dir,
-                        env_file=env_file,
-                        approved_roots=[spaced_root],
-                    )
-                self.assertEqual(ctx_key.exception.code, "runtime_api_key_required")
+                defaulted = bootstrapper_runtime.install_systemd_service(
+                    datadir=self.datadir,
+                    unit_dir=unit_dir,
+                    env_file=env_file,
+                    approved_roots=[spaced_root],
+                )
+                self.assertEqual(defaulted["auth_mode"], "loopback-no-auth")
+                self.assertFalse(env_file.exists())
 
                 # Generate key + install unit
                 installed = bootstrapper_runtime.install_systemd_service(
@@ -637,7 +728,7 @@ class BootstrapperUnitAndSecurityTests(unittest.TestCase):
                 # The space forces quoting on all hosts. JSON supplies the
                 # expected quote and backslash escaping.
                 quoted_env_file = json.dumps(str(env_file), ensure_ascii=False).replace("%", "%%")
-                self.assertIn(f"EnvironmentFile={quoted_env_file}", unit_text.splitlines())
+                self.assertIn(f"EnvironmentFile=-{quoted_env_file}", unit_text.splitlines())
                 self.assertIn("%%100", unit_text)
                 self.assertIn('"serve"', unit_text)
                 self.assertIn("--trusted-root", unit_text)
