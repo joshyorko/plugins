@@ -8,10 +8,10 @@ import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { executeProofs, type PredicateSpec, type ProofEvidence } from "../workflows/v2/proof.ts";
 
+import { approvalRef, baseRef, cancelReview, grantRef, keepRef, receiptRef, retainReviewed } from "./fixtures/retain-reviewed.ts";
+
 const path = "notice.txt";
 const limit = 4096;
-const baseRef = "refs/canary/base";
-const grantRef = "refs/canary/grant";
 const digest = (value: string) => createHash("sha256").update(value).digest("hex");
 
 // All repo paths refer to fresh receiver-created bare repositories. Only fixture code supplies argv.
@@ -178,4 +178,71 @@ test("overlapping proposals yield one winner; changed authority or base blocks e
   await git(f.repo, ["update-ref", "-d", baseRef, f.base]);
   await assert.rejects(run(next, () => ({ text: winningText })));
   assert.equal(await git(f.repo, ["for-each-ref", "refs/heads"]), "");
+});
+
+async function submittedNotice(t: TestContext) {
+  const f = await freeze(await fixture(t));
+  const review = await run(f, () => ({ text: "Please save your work before 18:00 UTC.\n" }));
+  assert.equal(review.status, "awaiting-human");
+  return { f, review };
+}
+
+test("only an exact synthetic human grant retains the native notice; lost ack replays once", async t => {
+  const { f, review } = await submittedNotice(t);
+  assert.equal(review.request.commit, "198c563dcefbc728325d0dca4ef93b415cee9911");
+  assert.throws(() => proposalText({ text: "Saved.", humanKeep: review.id }), /expected only text/);
+  await assert.rejects(retainReviewed(f, review.id, git)); // Request is public to proposer.
+  assert.equal(await git(f.repo, ["for-each-ref", keepRef, receiptRef]), "");
+  await git(f.repo, ["update-ref", approvalRef, review.id]); // Test input, no native signal.
+  const substituted = await blob(f.repo, JSON.stringify({ ...review.request, commit: f.base }));
+  await assert.rejects(retainReviewed(f, substituted, git));
+  assert.equal(await git(f.repo, ["for-each-ref", keepRef, receiptRef]), "");
+  await assert.rejects(async () => {
+    await retainReviewed(f, review.id, git);
+    throw new Error("lost ack after commit");
+  }, /lost ack/);
+  assert.deepEqual(await retainReviewed(f, review.id, git), { commit: review.request.commit, review: review.id });
+  assert.equal((await git(f.repo, ["rev-parse", keepRef])).trim(), review.request.commit);
+  assert.equal((await git(f.repo, ["rev-parse", receiptRef])).trim(), review.id);
+  await assert.rejects(cancelReview(f, review.id, git));
+});
+
+test("stale authority, base, review, generation, approval or cancellation blocks retention", async t => {
+  for (const changed of ["grant", "base", "review", "generation", "approval", "cancelled"] as const) {
+    await t.test(changed, async t => {
+      const { f, review } = await submittedNotice(t);
+      await git(f.repo, ["update-ref", approvalRef, review.id]);
+      switch (changed) {
+        case "grant": await freeze(f, 2); break;
+        case "base": await git(f.repo, ["update-ref", baseRef, review.request.commit]); break;
+        case "review": await git(f.repo, ["update-ref", `refs/canary/review/${f.grant}`, f.grant]); break;
+        case "generation": f.generation++; break;
+        case "approval": await git(f.repo, ["update-ref", approvalRef, f.grant]); break;
+        case "cancelled": await cancelReview(f, review.id, git); break;
+      }
+      await assert.rejects(retainReviewed(f, review.id, git));
+      assert.equal(await git(f.repo, ["for-each-ref", keepRef, receiptRef]), "");
+    });
+  }
+});
+
+test("a preexisting keep, even the same commit without its receipt, is never adopted", async t => {
+  const { f, review } = await submittedNotice(t);
+  await git(f.repo, ["update-ref", approvalRef, review.id]);
+  for (const head of [f.base, review.request.commit]) {
+    await git(f.repo, ["update-ref", keepRef, head]);
+    await assert.rejects(retainReviewed(f, review.id, git));
+    assert.equal((await git(f.repo, ["rev-parse", keepRef])).trim(), head);
+    assert.equal(await git(f.repo, ["for-each-ref", receiptRef]), "");
+  }
+});
+
+test("cancel and retain race produces exactly one terminal effect", async t => {
+  const { f, review } = await submittedNotice(t);
+  await git(f.repo, ["update-ref", approvalRef, review.id]);
+  const [cancel, keep] = await Promise.allSettled([cancelReview(f, review.id, git), retainReviewed(f, review.id, git)]);
+  assert.notEqual(cancel.status, keep.status);
+  const refs = await git(f.repo, ["for-each-ref", "--format=%(refname)", keepRef, receiptRef, "refs/canary/cancelled"]);
+  assert.deepEqual(refs.trim().split("\n"), keep.status === "fulfilled"
+    ? [keepRef, receiptRef] : [`refs/canary/cancelled/${review.id}`]);
 });
