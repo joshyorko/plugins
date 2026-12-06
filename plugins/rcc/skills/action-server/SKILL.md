@@ -24,7 +24,8 @@ Use this skill to audit and upgrade existing Action Server packages and to autho
 ## Bundled RCC Bootstrapper
 
 - The `rcc` plugin's bootstrapper is an opt-in Action package hosted by pinned Actions Runtime `/mcp`; it is intentionally not auto-registered in plugin manifests so unrelated sessions do not fail when the local runtime is stopped. Read `../../docs/dogfood-and-upgrade-guide.md` before starting or registering it.
-- Runtime startup requires an API key (`bootstrapper_runtime.py start`, foreground `serve`, or the optional Linux `systemd-install` user service helper). Register the MCP client explicitly with a user-level secret store or environment-backed bearer header (for example `codex mcp add rcc-bootstrapper --url http://127.0.0.1:8765/mcp --bearer-token-env-var RCC_BOOTSTRAPPER_API_KEY`).
+- Runtime startup defaults to keyless only on literal loopback (`127.0.0.1` or `::1`); hostnames and non-loopback binds require a key. Use `--api-key` or `RCC_BOOTSTRAPPER_API_KEY` for keyed mode, and `--no-api-key` to deliberately ignore inherited keys. Codex registration stays opt-in: `codex mcp add rcc-bootstrapper --url http://127.0.0.1:8765/mcp`; add `--bearer-token-env-var RCC_BOOTSTRAPPER_API_KEY` only when keyed.
+- Loopback is not per-user isolation. Any local process can connect, and a tunnel or proxy can expose the endpoint. Use keyed mode for remote exposure or shared/untrusted hosts. Existing keyed systemd installs remain keyed on reinstall; use `systemd-install --no-api-key` to switch deliberately while retaining the old secret file. Stop an owned runtime before changing its auth mode.
 - Separate writable approved roots (`--approved-root`) from executable trusted roots (`--trusted-root`). A caller must request per-run trust, and code runs only inside a server-configured trusted root.
 
 ## Modernize an existing package

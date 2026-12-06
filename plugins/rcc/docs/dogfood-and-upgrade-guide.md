@@ -27,15 +27,14 @@ python3 plugins/rcc/scripts/dogfood_bootstrapper.py \
 
 `--package-archive` verifies the generated ZIP and downloads the pinned Runtime and RCC binaries over HTTPS. For a fully offline installer run, pass `--offline-artifact-dir` containing the ZIP plus exact platform-pinned binary filenames.
 
-To start it on Linux, provide a private API key and an approved workspace root:
+The default `start` and `serve` mode is keyless on literal loopback (`127.0.0.1` or `::1`). Add `--api-key <value>` or set `RCC_BOOTSTRAPPER_API_KEY` for authenticated mode. Without a key, hostnames, wildcard, LAN, and public binds are rejected before launch or service writes.
 
 ```bash
-export RCC_BOOTSTRAPPER_API_KEY="replace-with-a-locally-generated-secret"
 python3 plugins/rcc/scripts/bootstrapper_runtime.py start \
   --approved-root "$PWD/workspace"
 ```
 
-Use the equivalent `$env:RCC_BOOTSTRAPPER_API_KEY = ...` and `py -3 ...` form in PowerShell. Add `--trusted-root` only for a directory whose code the operator has reviewed. The package and setup support Linux x86-64 and Windows AMD64; other platforms fail before setup writes or downloads anything. Windows execution remains **NOT QUALIFIED** until its native Action Server MCP path passes CI/live dogfood.
+Use `py -3 ...` in PowerShell. Add `--trusted-root` only for a directory whose code the operator has reviewed. The package and setup support Linux x86-64 and Windows AMD64; other platforms fail before setup writes or downloads anything. Windows execution remains **NOT QUALIFIED** until its native Action Server MCP path passes CI/live dogfood.
 
 ---
 
@@ -49,9 +48,8 @@ Start the local Actions Runtime hosting the bootstrapper package on demand, then
 # 1. Inspect local action-server + rcc binaries and SHA-256 digests
 python3 plugins/rcc/scripts/bootstrapper_runtime.py doctor
 
-# 2. Start the owned runtime with an API key and an approved workspace root
+# 2. Start the owned keyless loopback runtime with an approved workspace root
 mkdir -p "$PWD/workspace/trusted"
-export RCC_BOOTSTRAPPER_API_KEY="replace-with-a-locally-generated-secret"
 python3 plugins/rcc/scripts/bootstrapper_runtime.py start \
   --approved-root "$PWD/workspace" \
   --trusted-root "$PWD/workspace/trusted"
@@ -68,7 +66,7 @@ python3 plugins/rcc/scripts/bootstrapper_runtime.py stop
 
 ### Optional Linux `systemd --user` Service Helper
 
-If you want the authenticated bootstrapper runtime to start automatically in your Linux user session, generate and install a `systemd --user` unit that runs `bootstrapper_runtime.py serve` in the foreground (keeping fail-closed binary SHA-256 verification, isolated runtime caches, and automatic upgrade backups on every start) while storing `RCC_BOOTSTRAPPER_API_KEY` in a private mode-`0600` environment file outside the unit:
+If you want the bootstrapper to start automatically in your Linux user session, install a `systemd --user` unit that runs `bootstrapper_runtime.py serve` in the foreground. The default install is keyless, writes no key-only environment file, and registers Codex without a bearer option:
 
 ```bash
 # Preview the generated unit without writing files
@@ -76,17 +74,25 @@ python3 plugins/rcc/scripts/bootstrapper_runtime.py systemd-install \
   --approved-root "$PWD/workspace" \
   --print-only
 
-# Install the unit and generate a mode-0600 env file (add --enable to reload and start immediately)
+# Install and optionally start the keyless loopback unit
 python3 plugins/rcc/scripts/bootstrapper_runtime.py systemd-install \
   --approved-root "$PWD/workspace" \
-  --generate-api-key \
   --enable
 
-# Export the generated key into your shell / MCP client environment and register in Codex
-set -a && source ~/.config/rcc-bootstrapper/rcc-bootstrapper.env && set +a
-codex mcp add rcc-bootstrapper \
-  --url http://127.0.0.1:8765/mcp \
+# Register the local endpoint in Codex
+codex mcp add rcc-bootstrapper --url http://127.0.0.1:8765/mcp
+
+# Keyed mode remains available; generate/rotate retains a private mode-0600 file
+python3 plugins/rcc/scripts/bootstrapper_runtime.py systemd-install \
+  --approved-root "$PWD/workspace" --generate-api-key --enable
+codex mcp add rcc-bootstrapper --url http://127.0.0.1:8765/mcp \
   --bearer-token-env-var RCC_BOOTSTRAPPER_API_KEY
+
+# Existing keyed services stay keyed on reinstall. Switch deliberately with --no-api-key;
+# the old env file and secret are retained, and the unit masks the inherited key.
+python3 plugins/rcc/scripts/bootstrapper_runtime.py systemd-install \
+  --approved-root "$PWD/workspace" --no-api-key --enable
+codex mcp add rcc-bootstrapper --url http://127.0.0.1:8765/mcp
 
 # Remove the unit later without touching datadir SQLite state (add --remove-env-file to delete the key file too)
 python3 plugins/rcc/scripts/bootstrapper_runtime.py systemd-uninstall
@@ -94,15 +100,15 @@ python3 plugins/rcc/scripts/bootstrapper_runtime.py systemd-uninstall
 
 ### Authenticated Runtime and Native Runtime Features
 
-An API key is mandatory: unauthenticated loopback MCP exposes project execution to any local process. Configure the MCP client to send `Authorization: Bearer <same key>` using its user-level secret store or supported environment-backed header setting. Because the plugin manifest does not auto-register an unauthenticated HTTP URL, client-side authenticated attachment is always explicit. The launcher passes the key to the Runtime process; process-level exposure to same-user process inspection is an Actions Runtime contract limitation.
+Keyless loopback MCP is available for local development. Loopback is not per-user isolation: any local process can connect, and tunneling or proxying the endpoint can expose it. Use keyed mode for remote exposure or shared/untrusted hosts. The native Runtime’s authorization middleware remains unchanged; the launcher only omits its optional API-key flag when keyless mode is selected.
 
-For Codex CLI, register the endpoint explicitly with `codex mcp add rcc-bootstrapper --url http://127.0.0.1:8765/mcp --bearer-token-env-var RCC_BOOTSTRAPPER_API_KEY` (and ensure `RCC_BOOTSTRAPPER_API_KEY` is exported in the environment launching Codex).
+For Codex CLI, register keyless mode with `codex mcp add rcc-bootstrapper --url http://127.0.0.1:8765/mcp`. Keyed mode uses `codex mcp add rcc-bootstrapper --url http://127.0.0.1:8765/mcp --bearer-token-env-var RCC_BOOTSTRAPPER_API_KEY` and requires the key in Codex's environment.
 
 Executable trust is separate from workspace write approval. Add `--trusted-root <path>` only for code whose operator has reviewed it; a tool call's `trust_project` flag cannot add roots. Running requires both an explicit per-call `trust_project=true` and containment within a server-configured trusted root. Without that configuration, scaffold and inspection remain available but execution is refused.
 
-On Linux x86-64, the key also enables Actions Runtime `1.1.1` native Action Canvas MCP tools (`capability_discover`, `canvas_*`, `ui://action-canvas/v1/canvas.html`) and Bearer-authenticated `/api/managed-work-items/v1` endpoints:
+Actions Runtime `1.1.1` may expose native Action Canvas MCP tools and `/api/managed-work-items/v1` routes in addition to bootstrapper tools. Their behavior is runtime-version and authentication-mode specific; verify each independently and do not infer feature parity from basic bootstrapper success:
 
-Current proof covers Canvas tool discovery/resource read and the managed Work Items schema route only. A Canvas create/apply workflow is **NOT QUALIFIED**; managed Work Items `/capabilities` returned HTTP 422 and no operations, so managed Work Items execution is **NOT QUALIFIED**.
+The retained keyed proof covers Canvas tool discovery/resource read and the managed Work Items schema route only; Canvas create/apply and managed Work Items operations are **NOT QUALIFIED**. The dogfood receipt records keyless native tool discovery separately.
 
 ```bash
 RCC_BOOTSTRAPPER_API_KEY="local-dev-secret-token" \

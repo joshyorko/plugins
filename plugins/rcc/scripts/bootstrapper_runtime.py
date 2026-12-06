@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import ipaddress
 import json
 import os
 import secrets
@@ -209,6 +210,22 @@ def _is_port_open(host: str, port: int, timeout: float = 0.4) -> bool:
             return True
     except OSError:
         return False
+
+
+def _literal_loopback_host(host: str) -> bool:
+    """Accept only literal IPv4/IPv6 loopback addresses for unauthenticated listeners."""
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+def _url_host(host: str) -> str:
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        return host
+    return f"[{host}]" if address.version == 6 else host
 
 
 def _instance_metadata_path(datadir: Path) -> Path:
@@ -470,6 +487,7 @@ def _prepare_runtime_launch(
     approved_roots: list[str | Path] | None = None,
     trusted_roots: list[str | Path] | None = None,
     api_key: str | None = None,
+    no_api_key: bool = False,
     runtime_binary: str | Path | None = None,
     rcc_binary: str | Path | None = None,
     runtime_home: str | Path | None = None,
@@ -479,6 +497,21 @@ def _prepare_runtime_launch(
     allow_already_running: bool = True,
 ) -> dict[str, Any]:
     """Validate auth, state dirs, port ownership, binary digests, and build launch context."""
+    if no_api_key and api_key and api_key.strip():
+        raise PolicyViolationError("conflicting_auth_options", "--no-api-key cannot be combined with --api-key.")
+    if no_api_key:
+        resolved_api_key = None
+    else:
+        resolved_api_key = api_key.strip() if api_key and api_key.strip() else None
+        if resolved_api_key is None:
+            env_key = os.environ.get("RCC_BOOTSTRAPPER_API_KEY")
+            resolved_api_key = env_key.strip() if env_key and env_key.strip() else None
+    if not resolved_api_key and not _literal_loopback_host(host):
+        raise PolicyViolationError(
+            "api_key_required_for_non_loopback",
+            "Unauthenticated Runtime must bind to a literal loopback IP address (127.0.0.1 or ::1); configure an API key for any other bind.",
+        )
+
     resolved_package_dir = package_dir.expanduser().resolve()
     installed_archive = resolved_package_dir.parent / "package.zip"
     installed_receipt = installed_archive.parent / "install-receipt.json"
@@ -486,13 +519,6 @@ def _prepare_runtime_launch(
         verify_installed_package(installed_archive, resolved_package_dir, expected_sha256=expected_package_sha256)
     elif installed_archive.is_file():
         verify_extracted_package(installed_archive, resolved_package_dir)
-    resolved_api_key = api_key if api_key is not None else os.environ.get("RCC_BOOTSTRAPPER_API_KEY")
-    if not resolved_api_key or not resolved_api_key.strip():
-        raise PolicyViolationError(
-            "runtime_api_key_required",
-            "Set RCC_BOOTSTRAPPER_API_KEY or pass --api-key before starting the MCP endpoint.",
-        )
-
     raw_datadir = datadir.expanduser().absolute()
     if raw_datadir.is_symlink() or raw_datadir.parent.is_symlink():
         raise PolicyViolationError("symlink_runtime_state", "Refusing symlink runtime state directory.")
@@ -504,6 +530,13 @@ def _prepare_runtime_launch(
     if current["state"] == "running":
         meta = current["metadata"] or {}
         if allow_already_running and int(meta.get("port") or 0) == port and str(meta.get("host") or "") == host:
+            expected_auth_mode = "api-key" if resolved_api_key else "loopback-no-auth"
+            existing_auth_mode = meta.get("auth_mode") or "api-key"
+            if existing_auth_mode != expected_auth_mode:
+                raise PolicyViolationError(
+                    "owned_instance_auth_mode_mismatch",
+                    f"Owned runtime is running in {existing_auth_mode} mode; requested {expected_auth_mode}. Stop it explicitly before changing authentication mode.",
+                )
             return {
                 "already_running": True,
                 "stale_reconciled": stale_reconciled,
@@ -554,6 +587,8 @@ def _prepare_runtime_launch(
     trusted_items = get_trusted_project_roots() if trusted_roots is None else trusted_roots
     trusted_project_roots = [Path(p).expanduser().resolve() for p in trusted_items]
     env = os.environ.copy()
+    if not resolved_api_key:
+        env.pop("RCC_BOOTSTRAPPER_API_KEY", None)
     env["RCC_BOOTSTRAPPER_DATADIR"] = str(datadir)
     env["RCC_BOOTSTRAPPER_APPROVED_ROOTS"] = os.pathsep.join(str(r) for r in roots)
     env["RCC_BOOTSTRAPPER_TRUSTED_PROJECT_ROOTS"] = os.pathsep.join(str(r) for r in trusted_project_roots)
@@ -587,9 +622,9 @@ def _prepare_runtime_launch(
         str(resolved_pkg),
         "--datadir",
         str(datadir),
-        "--api-key",
-        resolved_api_key,
     ]
+    if resolved_api_key:
+        cmd.extend(["--api-key", resolved_api_key])
     return {
         "already_running": False,
         "stale_reconciled": stale_reconciled,
@@ -620,8 +655,8 @@ def _build_instance_metadata(launch: dict[str, Any], pid: int) -> dict[str, Any]
         "proc_start_token": _proc_start_token(pid),
         "host": host,
         "port": port,
-        "mcp_url": f"http://{host}:{port}/mcp",
-        "openapi_url": f"http://{host}:{port}/openapi.json",
+        "mcp_url": f"http://{_url_host(host)}:{port}/mcp",
+        "openapi_url": f"http://{_url_host(host)}:{port}/openapi.json",
         "datadir": str(launch["datadir"]),
         "package_dir": str(launch["package_dir"]),
         "approved_roots": [str(r) for r in launch["roots"]],
@@ -646,6 +681,7 @@ def start_owned_runtime(
     approved_roots: list[str | Path] | None = None,
     trusted_roots: list[str | Path] | None = None,
     api_key: str | None = None,
+    no_api_key: bool = False,
     runtime_binary: str | Path | None = None,
     rcc_binary: str | Path | None = None,
     runtime_home: str | Path | None = None,
@@ -663,6 +699,7 @@ def start_owned_runtime(
         approved_roots=approved_roots,
         trusted_roots=trusted_roots,
         api_key=api_key,
+        no_api_key=no_api_key,
         runtime_binary=runtime_binary,
         rcc_binary=rcc_binary,
         runtime_home=runtime_home,
@@ -752,6 +789,7 @@ def serve_owned_runtime(
     approved_roots: list[str | Path] | None = None,
     trusted_roots: list[str | Path] | None = None,
     api_key: str | None = None,
+    no_api_key: bool = False,
     runtime_binary: str | Path | None = None,
     rcc_binary: str | Path | None = None,
     runtime_home: str | Path | None = None,
@@ -767,6 +805,7 @@ def serve_owned_runtime(
         approved_roots=approved_roots,
         trusted_roots=trusted_roots,
         api_key=api_key,
+        no_api_key=no_api_key,
         runtime_binary=runtime_binary,
         rcc_binary=rcc_binary,
         runtime_home=runtime_home,
@@ -962,6 +1001,7 @@ def render_systemd_unit(
     python_executable: str | Path | None = None,
     runtime_binary: str | Path | None = None,
     rcc_binary: str | Path | None = None,
+    auth_mode: str = "api-key",
 ) -> tuple[str, list[str]]:
     """Render a Linux systemd --user unit running `bootstrapper_runtime.py serve`."""
     safe_name = validate_safe_identifier(service_name, field_name="service_name")
@@ -1004,7 +1044,7 @@ def render_systemd_unit(
         argv.extend(["--rcc-binary", str(Path(rcc_binary).expanduser().resolve())])
 
     exec_start = " ".join(_systemd_quote_arg(arg) for arg in argv)
-    env_line = f"EnvironmentFile={_systemd_quote_unit_path(resolved_env_file)}"
+    env_line = f"EnvironmentFile=-{_systemd_quote_unit_path(resolved_env_file)}"
     unit_text = (
         "[Unit]\n"
         f"Description=RCC Actions & Robot Bootstrapper MCP Runtime ({safe_name})\n"
@@ -1013,7 +1053,8 @@ def render_systemd_unit(
         "[Service]\n"
         "Type=simple\n"
         f"{env_line}\n"
-        f"ExecStart={exec_start}\n"
+        + ("Environment=RCC_BOOTSTRAPPER_API_KEY=\n" if auth_mode == "loopback-no-auth" else "")
+        + f"ExecStart={exec_start}\n"
         "Restart=on-failure\n"
         "RestartSec=3\n"
         "TimeoutStopSec=20\n"
@@ -1036,6 +1077,7 @@ def install_systemd_service(
     host: str = "127.0.0.1",
     port: int = 8765,
     api_key: str | None = None,
+    no_api_key: bool = False,
     generate_api_key: bool = False,
     rotate_api_key: bool = False,
     python_executable: str | Path | None = None,
@@ -1058,6 +1100,46 @@ def install_systemd_service(
     resolved_env_file = (env_file.expanduser().absolute() if env_file else _default_systemd_env_file(safe_name))
     unit_path = resolved_unit_dir / unit_name
 
+    if no_api_key and (api_key or generate_api_key or rotate_api_key):
+        raise PolicyViolationError(
+            "conflicting_auth_options",
+            "--no-api-key cannot be combined with --api-key, --generate-api-key, or --rotate-api-key.",
+        )
+    if resolved_unit_dir.is_symlink() or unit_path.is_symlink():
+        raise PolicyViolationError("symlink_service_path", f"Refusing symlink systemd unit path: {unit_path}")
+    if resolved_env_file.is_symlink() or resolved_env_file.parent.is_symlink():
+        raise PolicyViolationError("symlink_service_path", f"Refusing symlink env file path: {resolved_env_file}")
+
+    existing_key = _read_env_file_key(resolved_env_file, "RCC_BOOTSTRAPPER_API_KEY")
+    env_provided_key = os.environ.get("RCC_BOOTSTRAPPER_API_KEY")
+    chosen_key: str | None = None
+    api_key_source = "none"
+    if not no_api_key:
+        if api_key and api_key.strip():
+            chosen_key, api_key_source = api_key.strip(), "provided"
+        elif rotate_api_key:
+            chosen_key, api_key_source = secrets.token_urlsafe(32), "rotated"
+        elif existing_key:
+            chosen_key, api_key_source = existing_key, "existing_env_file"
+        elif env_provided_key and env_provided_key.strip() and not generate_api_key:
+            chosen_key, api_key_source = env_provided_key.strip(), "environment"
+        elif generate_api_key:
+            chosen_key, api_key_source = secrets.token_urlsafe(32), "generated"
+    auth_mode = "api-key" if chosen_key or generate_api_key or rotate_api_key else "loopback-no-auth"
+    if auth_mode == "loopback-no-auth" and not _literal_loopback_host(host):
+        raise PolicyViolationError(
+            "api_key_required_for_non_loopback",
+            "Unauthenticated Runtime must bind to a literal loopback IP address (127.0.0.1 or ::1); configure an API key for any other bind.",
+        )
+    active_instance = inspect_owned_instance(resolved_datadir)
+    if active_instance["state"] == "running":
+        active_mode = (active_instance["metadata"] or {}).get("auth_mode") or "api-key"
+        if active_mode != auth_mode:
+            raise PolicyViolationError(
+                "owned_instance_auth_mode_mismatch",
+                f"Owned runtime is running in {active_mode} mode; requested {auth_mode}. Stop it explicitly before changing authentication mode.",
+            )
+
     unit_text, argv = render_systemd_unit(
         service_name=safe_name,
         datadir=resolved_datadir,
@@ -1069,12 +1151,13 @@ def install_systemd_service(
         python_executable=python_executable,
         runtime_binary=runtime_binary,
         rcc_binary=rcc_binary,
+        auth_mode=auth_mode,
     )
 
-    mcp_url = f"http://{host}:{int(port)}/mcp"
-    codex_add_cmd = (
-        f"codex mcp add {safe_name} --url {mcp_url} --bearer-token-env-var RCC_BOOTSTRAPPER_API_KEY"
-    )
+    mcp_url = f"http://{_url_host(host)}:{int(port)}/mcp"
+    codex_add_cmd = f"codex mcp add {safe_name} --url {mcp_url}"
+    if auth_mode == "api-key":
+        codex_add_cmd += " --bearer-token-env-var RCC_BOOTSTRAPPER_API_KEY"
     systemctl_cmds = [
         "systemctl --user daemon-reload",
         f"systemctl --user enable --now {unit_name}",
@@ -1088,51 +1171,24 @@ def install_systemd_service(
             "unit_path": str(unit_path),
             "env_file": str(resolved_env_file),
             "mcp_url": mcp_url,
+            "auth_mode": auth_mode,
             "exec_argv": argv,
             "unit_content": unit_text,
             "systemctl_commands": systemctl_cmds,
             "codex_mcp_add_command": codex_add_cmd,
         }
 
-    if resolved_unit_dir.is_symlink() or unit_path.is_symlink():
-        raise PolicyViolationError("symlink_service_path", f"Refusing symlink systemd unit path: {unit_path}")
-    if resolved_env_file.is_symlink() or resolved_env_file.parent.is_symlink():
-        raise PolicyViolationError("symlink_service_path", f"Refusing symlink env file path: {resolved_env_file}")
-
-    existing_key = _read_env_file_key(resolved_env_file, "RCC_BOOTSTRAPPER_API_KEY")
-    env_provided_key = os.environ.get("RCC_BOOTSTRAPPER_API_KEY")
-    api_key_source: str
-    chosen_key: str | None = None
-
-    if api_key is not None and api_key.strip():
-        chosen_key = api_key.strip()
-        api_key_source = "provided"
-    elif rotate_api_key:
-        chosen_key = secrets.token_urlsafe(32)
-        api_key_source = "rotated"
-    elif existing_key:
-        chosen_key = existing_key
-        api_key_source = "existing_env_file"
-    elif env_provided_key and env_provided_key.strip() and not generate_api_key:
-        chosen_key = env_provided_key.strip()
-        api_key_source = "environment"
-    elif generate_api_key:
-        chosen_key = secrets.token_urlsafe(32)
-        api_key_source = "generated"
-    else:
-        raise PolicyViolationError(
-            "runtime_api_key_required",
-            "Provide --api-key, export RCC_BOOTSTRAPPER_API_KEY, pass --generate-api-key, or keep an existing env file.",
-        )
-
-    env_values: dict[str, str] = {"RCC_BOOTSTRAPPER_API_KEY": chosen_key}
+    env_values: dict[str, str] = {}
+    if chosen_key:
+        env_values["RCC_BOOTSTRAPPER_API_KEY"] = chosen_key
     if os.environ.get("RCC_BOOTSTRAPPER_HOME"):
         env_values["RCC_BOOTSTRAPPER_HOME"] = str(Path(os.environ["RCC_BOOTSTRAPPER_HOME"]).expanduser().absolute())
     if os.environ.get("RCC_BOOTSTRAPPER_PACKAGE_DIR"):
         env_values["RCC_BOOTSTRAPPER_PACKAGE_DIR"] = str(
             Path(os.environ["RCC_BOOTSTRAPPER_PACKAGE_DIR"]).expanduser().resolve()
         )
-    _write_private_env_file(resolved_env_file, env_values)
+    if env_values and not (no_api_key and existing_key):
+        _write_private_env_file(resolved_env_file, env_values)
 
     resolved_unit_dir.mkdir(parents=True, exist_ok=True)
     tmp_unit = unit_path.with_name(f".{unit_path.name}.tmp-{uuid.uuid4().hex[:8]}")
@@ -1165,13 +1221,18 @@ def install_systemd_service(
         "unit_name": unit_name,
         "unit_path": str(unit_path),
         "env_file": str(resolved_env_file),
-        "env_file_mode": oct(stat.S_IMODE(resolved_env_file.stat().st_mode)),
+        "env_file_mode": (
+            oct(stat.S_IMODE(resolved_env_file.stat().st_mode)) if resolved_env_file.is_file() else None
+        ),
         "api_key_source": api_key_source,
+        "auth_mode": auth_mode,
         "mcp_url": mcp_url,
         "enabled": enabled_now,
         "systemctl_commands": systemctl_cmds,
         "codex_mcp_add_command": codex_add_cmd,
-        "shell_export_hint": f"set -a && source {shlex.quote(str(resolved_env_file))} && set +a",
+        "shell_export_hint": (
+            f"set -a && source {shlex.quote(str(resolved_env_file))} && set +a" if chosen_key else None
+        ),
     }
 
 
@@ -1411,6 +1472,7 @@ def build_parser() -> argparse.ArgumentParser:
     start_p.add_argument("--approved-root", action="append", dest="approved_roots", default=None)
     start_p.add_argument("--trusted-root", action="append", dest="trusted_roots", default=None)
     start_p.add_argument("--api-key", default=None)
+    start_p.add_argument("--no-api-key", action="store_true", help="Explicitly disable an inherited API key for loopback use.")
     start_p.add_argument("--runtime-binary", default=None)
     start_p.add_argument("--rcc-binary", default=None)
     start_p.add_argument("--expected-runtime-sha256", default=None)
@@ -1425,6 +1487,7 @@ def build_parser() -> argparse.ArgumentParser:
     serve_p.add_argument("--approved-root", action="append", dest="approved_roots", default=None)
     serve_p.add_argument("--trusted-root", action="append", dest="trusted_roots", default=None)
     serve_p.add_argument("--api-key", default=None)
+    serve_p.add_argument("--no-api-key", action="store_true", help="Explicitly disable an inherited API key for loopback use.")
     serve_p.add_argument("--runtime-binary", default=None)
     serve_p.add_argument("--rcc-binary", default=None)
     serve_p.add_argument("--expected-runtime-sha256", default=None)
@@ -1442,6 +1505,7 @@ def build_parser() -> argparse.ArgumentParser:
     svc_install_p.add_argument("--approved-root", action="append", dest="approved_roots", default=None)
     svc_install_p.add_argument("--trusted-root", action="append", dest="trusted_roots", default=None)
     svc_install_p.add_argument("--api-key", default=None)
+    svc_install_p.add_argument("--no-api-key", action="store_true", help="Deliberately switch this service to keyless loopback mode.")
     svc_install_p.add_argument("--generate-api-key", action="store_true")
     svc_install_p.add_argument("--rotate-api-key", action="store_true")
     svc_install_p.add_argument("--python", dest="python_executable", default=None)
@@ -1515,6 +1579,7 @@ def main(argv: list[str] | None = None) -> int:
                 approved_roots=args.approved_roots,
                 trusted_roots=args.trusted_roots,
                 api_key=args.api_key,
+                no_api_key=args.no_api_key,
                 runtime_binary=args.runtime_binary,
                 rcc_binary=args.rcc_binary,
                 expected_runtime_sha256=args.expected_runtime_sha256,
@@ -1531,6 +1596,7 @@ def main(argv: list[str] | None = None) -> int:
                 approved_roots=args.approved_roots,
                 trusted_roots=args.trusted_roots,
                 api_key=args.api_key,
+                no_api_key=args.no_api_key,
                 runtime_binary=args.runtime_binary,
                 rcc_binary=args.rcc_binary,
                 expected_runtime_sha256=args.expected_runtime_sha256,
@@ -1547,6 +1613,7 @@ def main(argv: list[str] | None = None) -> int:
                 host=args.host,
                 port=args.port,
                 api_key=args.api_key,
+                no_api_key=args.no_api_key,
                 generate_api_key=args.generate_api_key,
                 rotate_api_key=args.rotate_api_key,
                 python_executable=args.python_executable,
