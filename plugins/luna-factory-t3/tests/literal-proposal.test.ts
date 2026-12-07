@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdtemp, realpath, rm, writeFile, mkdir, symlink, chmod, unlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { boundedText, decideReview, digest, freezeFile, stageReview, verifyProposal } from "../workflows/v2/candidate.ts";
 
@@ -23,20 +23,22 @@ const git = (repo: string, ...args: string[]) => execFileSync("git", [
   "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", ...args,
 ], { cwd: repo, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trimEnd();
 
-async function fixture(t: TestContext, contents: string | Buffer = original, mode?: "symlink" | "executable") {
+async function fixture(
+  t: TestContext, contents: string | Buffer = original, mode?: "symlink" | "executable", file = path,
+) {
   const repo = await realpath(await mkdtemp(join(tmpdir(), "luna-factory-test-")));
   t.after(() => rm(repo, { recursive: true, force: true }));
   git(repo, "init", "-qb", "main", "--template=");
-  await mkdir(join(repo, "docs"));
-  if (mode === "symlink") await symlink("../other.txt", join(repo, path));
-  else await writeFile(join(repo, path), contents);
-  if (mode === "executable") await chmod(join(repo, path), 0o755);
+  await mkdir(join(repo, dirname(file)), { recursive: true });
+  if (mode === "symlink") await symlink("../other.txt", join(repo, file));
+  else await writeFile(join(repo, file), contents);
+  if (mode === "executable") await chmod(join(repo, file), 0o755);
   await writeFile(join(repo, "other.txt"), "keep this sibling\n");
-  git(repo, "add", "--", path, "other.txt");
+  git(repo, "add", "--", file, "other.txt");
   git(repo, "commit", "-qm", "Create maintenance notice");
   const base = git(repo, "rev-parse", "HEAD");
-  const input = { project: repo, base, path, generation: 1, authority: digest("fixture authority") };
-  const predicate = { id: "notice-exact", criterion: "A1", kind: "git.file-sha256", path, sha256: digest(expected) };
+  const input = { project: repo, base, path: file, generation: 1, authority: digest("fixture authority") };
+  const predicate = { id: "notice-exact", criterion: "A1", kind: "git.file-sha256", path: file, sha256: digest(expected) };
   return { repo, base, input, predicate };
 }
 
@@ -144,28 +146,52 @@ test("discard and keep compete in Git and only one can commit", async t => {
 });
 
 test("receiver rebuilds dependent add, modify and delete batches into one exact review", async t => {
-  const f = await fixture(t);
+  const sourcePath = "src/notice.mjs";
+  const f = await fixture(t, "export const deadline = 17;\n", undefined, sourcePath);
   const writer = await realpath(await mkdtemp(join(tmpdir(), "luna-factory-writer-")));
   t.after(() => rm(writer, { recursive: true, force: true }));
   git(f.repo, "worktree", "add", "--detach", writer, f.base);
-  const files = [path, "test/notice.test.mjs", "other.txt"];
-  const frozen = await freezeRepository({ ...f.input, paths: files });
-  const large = "// Acceptance fixture for the maintenance notice.\n".repeat(130) + "export const deadline = 18;\n";
-  await writeFile(join(writer, path), large);
-  git(writer, "add", "--", path);
+  const files = [sourcePath, "test/notice.test.mjs", "other.txt"];
+  const { path: _legacyPath, ...authority } = f.input;
+  const frozen = await freezeRepository({ ...authority, paths: files });
+  const content = "// Acceptance fixture for the maintenance notice.\n".repeat(130);
+  const large = content + "export const deadline = 18;\n";
+  assert.ok(Buffer.byteLength(large) > 4096);
+  await writeFile(join(writer, sourcePath), content + "export const deadline = 17;\n");
+  git(writer, "add", "--", sourcePath);
   git(writer, "commit", "-qm", "Update notice implementation");
   const first = git(writer, "rev-parse", "HEAD");
-  const receivedFirst = await receiveBatch(frozen, f.base, first, [path]);
+  const receivedFirst = await receiveBatch(frozen, f.base, first, [sourcePath]);
   await assert.rejects(receiveBatch(frozen, f.base, first, ["other.txt"]), /outside/);
-  await assert.rejects(receiveBatch(frozen, receivedFirst, first, [path]), /parent/);
+  await assert.rejects(receiveBatch(frozen, receivedFirst, first, [sourcePath]), /parent/);
   git(writer, "checkout", "-q", "--detach", receivedFirst);
   await mkdir(join(writer, "test"));
-  await writeFile(join(writer, files[1]), "import assert from 'node:assert/strict';\nassert.equal(18, 18);\n");
+  await writeFile(join(writer, files[1]), [
+    "import assert from 'node:assert/strict';",
+    "import { test } from 'node:test';",
+    "import { deadline } from '../src/notice.mjs';",
+    "test('deadline is 18 UTC', () => {",
+    "  assert.equal(deadline, 18);",
+    "});",
+    "",
+  ].join("\n"));
   await unlink(join(writer, "other.txt"));
   git(writer, "add", "-A");
   git(writer, "commit", "-qm", "Update tests and remove obsolete file");
   const second = git(writer, "rev-parse", "HEAD");
-  const tip = await receiveBatch(frozen, receivedFirst, second, files.slice(1));
+  const failedTip = await receiveBatch(frozen, receivedFirst, second, files.slice(1));
+  git(writer, "checkout", "-q", "--detach", failedTip);
+  const { NODE_TEST_CONTEXT: _testContext, ...env } = process.env;
+  const runTests = () => execFileSync(process.execPath, ["--test", files[1]], {
+    cwd: writer, env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
+  });
+  assert.throws(runTests, (error: Error & { status?: number; stdout?: string }) =>
+    error.status === 1 && !!error.stdout?.includes("17 !== 18"));
+  await writeFile(join(writer, sourcePath), large);
+  git(writer, "add", "--", sourcePath);
+  git(writer, "commit", "-qm", "Correct deadline after test failure");
+  const repair = git(writer, "rev-parse", "HEAD");
+  const tip = await receiveBatch(frozen, failedTip, repair, files);
   const fixed = { ...f.predicate, sha256: digest(large) };
   assert.equal((await finishRepository(frozen, tip, [f.predicate])).status, "false");
   const checked = await finishRepository(frozen, tip, [fixed]);
@@ -174,7 +200,12 @@ test("receiver rebuilds dependent add, modify and delete batches into one exact 
   assert.equal(git(f.repo, "rev-parse", checked.commit + "^{tree}"), git(writer, "rev-parse", "HEAD^{tree}"));
   assert.deepEqual(checked.paths, [...files].sort());
   assert.equal(git(f.repo, "status", "--porcelain=v1"), "");
+  git(writer, "checkout", "-q", "--detach", checked.commit);
+  assert.match(runTests(), /deadline is 18 UTC/);
   const review = await stageReview({ ...frozen, paths: checked.paths, verification: digest("test evidence") }, runId, checked);
+  assert.deepEqual(review.record.paths, [...files].sort());
+  assert.equal("path" in review.record, false);
+  assert.equal(review.record.verification, digest("test evidence"));
   const keep = { kind: "keep" as const, completedReview: review.record };
   const result = await decideReview(f.repo, runId, review.id, keep);
   assert.equal(git(f.repo, "rev-parse", keepRef), checked.commit);
