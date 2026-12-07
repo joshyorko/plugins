@@ -833,7 +833,7 @@ Earlier accepted batches are in this checkout. Complete the part of the objectiv
     const { commit } = proposal.value;
     const base = tip;
     const received = yield* step.try("receive-batch-" + (index + 1), { returns: Schema.String },
-      fromPromise(() => receiveBatch(frozen.value, base, commit, batch.paths)));
+      fromPromise(() => receiveBatch(frozen.value, base, commit, batch.paths, run.id, "batch-" + (index + 1))));
     if (received.outcome === "failed") return blocked(received.reason);
     tip = received.value;
   }
@@ -841,7 +841,7 @@ Earlier accepted batches are in this checkout. Complete the part of the objectiv
   for (const attempt of [1, 2]) {
     const candidateTip = tip;
     const checked = yield* step.try("verify-repository-" + attempt, { returns: checkedCandidate },
-      fromPromise(() => finishRepository(frozen.value, candidateTip, predicates)));
+      fromPromise(() => finishRepository(frozen.value, candidateTip, predicates, run.id, "verify-" + attempt)));
     if (checked.outcome === "failed") return blocked(checked.reason);
     if (checked.value.status === "unknown") return blocked(checked.value.reason);
     let failure: string;
@@ -885,7 +885,7 @@ ${managedAuthority}`,
     const { commit } = repair.value;
     const base = tip;
     const received = yield* step.try("receive-repair", { returns: Schema.String },
-      fromPromise(() => receiveBatch(frozen.value, base, commit, value.authorizedWritePaths)));
+      fromPromise(() => receiveBatch(frozen.value, base, commit, value.authorizedWritePaths, run.id, "repair")));
     if (received.outcome === "failed") return blocked(received.reason);
     tip = received.value;
   }

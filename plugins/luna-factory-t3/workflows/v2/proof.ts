@@ -1,6 +1,8 @@
 import { createHash } from "node:crypto";
 import { execFile } from "node:child_process";
-import { isAbsolute } from "node:path";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { isAbsolute, join } from "node:path";
 
 const FORMAT = "luna-factory-proof/v2";
 const PRODUCER = "luna-factory-t3/workflows/v2/proof.ts";
@@ -140,12 +142,12 @@ function asBuffer(value: string | Buffer | undefined): Buffer {
   return Buffer.from(value ?? "", "utf8");
 }
 
-function runGit(repo: string, args: readonly string[]): Promise<GitResult> {
+function runGit(repo: string, args: readonly string[], index?: string): Promise<GitResult> {
   if (!isAbsolute(repo)) throw new TypeError("Repository path must be absolute.");
   return new Promise((resolve) => {
     execFile("git", [...gitPrefix, ...args], {
       cwd: repo,
-      env: cleanGitEnvironment(),
+      env: { ...cleanGitEnvironment(), ...(index === undefined ? {} : { GIT_INDEX_FILE: index }) },
       encoding: "buffer",
       timeout: PROCESS_TIMEOUT_MS,
       maxBuffer: MAX_OUTPUT_BYTES,
@@ -296,21 +298,41 @@ const diffCheckAdapter: PredicateAdapter = {
     const base = await resolveSubject(repo, predicate.baseCommit as string);
     if (!base.subject) return { fingerprint: null, artifacts: base.artifacts, reason: base.reason };
     return {
-      fingerprint: sha256(stableJson({ base: base.subject, subject })),
+      fingerprint: sha256(stableJson({ base: base.subject, subject, attributes: "candidate-index" })),
       artifacts: base.artifacts,
     };
   },
   async execute(repo, subject, predicate) {
-    const result = await runGit(repo, [
-      "diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--no-color", "--check",
-      predicate.baseCommit as string, subject.commit, "--",
-    ]);
-    return {
-      passed: result.exitCode === null ? null : result.exitCode === 0,
-      artifacts: [artifact("git.diff.check", result)],
-      ...(result.exitCode === null ? { reason: result.failure ?? "diff-check-incomplete" } :
-        result.exitCode === 0 ? {} : { reason: "git-diff-check-failed" }),
-    };
+    const gitDir = await runGit(repo, ["rev-parse", "--absolute-git-dir"]);
+    const directory = gitDir.stdout.toString("utf8").replace(/\r?\n$/, "");
+    const artifacts = [artifact("git.rev-parse.git-dir", gitDir)];
+    if (gitDir.exitCode !== 0 || !isAbsolute(directory)) {
+      return { passed: null, artifacts, reason: "diff-check-git-directory-unavailable" };
+    }
+
+    const scratch = await mkdtemp(join(tmpdir(), "luna-factory-attributes-"));
+    try {
+      // An empty worktree makes Git read .gitattributes from the candidate's private index.
+      const worktree = join(scratch, "worktree");
+      const index = join(scratch, "index");
+      await mkdir(worktree);
+      const location = [`--git-dir=${directory}`, `--work-tree=${worktree}`];
+      const loaded = await runGit(worktree, [...location, "read-tree", subject.commit], index);
+      artifacts.push(artifact("git.read-tree.diff-subject", loaded));
+      if (loaded.exitCode !== 0) return { passed: null, artifacts, reason: "diff-check-candidate-index-unavailable" };
+      const result = await runGit(worktree, [
+        ...location, "diff", "--cached", "--no-ext-diff", "--no-textconv", "--no-renames", "--no-color", "--check",
+        predicate.baseCommit as string, "--",
+      ], index);
+      artifacts.push(artifact("git.diff.check", result));
+      return {
+        passed: result.exitCode === 0 ? true : result.exitCode === 2 ? false : null,
+        artifacts,
+        ...(result.exitCode === 0 ? {} : { reason: result.exitCode === 2 ? "git-diff-check-failed" : "diff-check-incomplete" }),
+      };
+    } finally {
+      await rm(scratch, { recursive: true, force: true });
+    }
   },
 };
 
@@ -489,8 +511,11 @@ function hasValidArtifactProvenance(item: ProofEvidence): boolean {
   const operations = item.artifacts.map(({ operation }) => operation);
   const prelude = ["git.rev-parse.commit", "git.rev-parse.tree", "git.version"];
   if (item.predicate.kind === "git.diff-check") {
-    const expected = [...prelude, "git.rev-parse.commit", "git.rev-parse.tree", "git.diff.check"];
-    return operations.length === expected.length && operations.every((operation, index) => operation === expected[index]) &&
+    const base = [...prelude, "git.rev-parse.commit", "git.rev-parse.tree"];
+    const current = [...base, "git.rev-parse.git-dir", "git.read-tree.diff-subject", "git.diff.check"];
+    const legacy = [...base, "git.diff.check"];
+    return [current, legacy].some(expected => operations.length === expected.length &&
+      operations.every((operation, index) => operation === expected[index])) &&
       item.artifacts.slice(0, -1).every(({ exitCode }) => exitCode === 0) &&
       (item.status === "pass" ? item.artifacts.at(-1)?.exitCode === 0 : (item.artifacts.at(-1)?.exitCode ?? 0) > 0);
   }

@@ -158,7 +158,7 @@ function reviewRefs(runId: string) {
   return {
     review: `${root}/reviews/${runId}`, staged: `${root}/candidates/${runId}`,
     receipt: `${root}/kept/${runId}`, discarded: `${root}/discarded/${runId}`,
-    branch: `refs/heads/luna-factory/${runId}`,
+    branch: `refs/heads/luna-factory/${runId}`, progress: `${root}/progress/${runId}`,
   };
 }
 
@@ -172,6 +172,17 @@ function transaction(repo: string, commands: readonly string[]) {
   return git(repo, ["update-ref", "--no-deref", "--stdin"], commands.join("\n") + "\n");
 }
 
+export async function pinCandidateProgress(project: string, runId: string, checkpoint: string, commit: string) {
+  requireCondition(/^(?:batch-[1-8]|verify-[12]|repair)$/.test(checkpoint) && objectId.test(commit),
+    "Invalid candidate checkpoint.");
+  const ref = `${reviewRefs(runId).progress}/${checkpoint}`;
+  try {
+    await transaction(project, [`create ${ref} ${commit}`]);
+  } catch {
+    await transaction(project, [`verify ${ref} ${commit}`]);
+  }
+}
+
 export async function stageReview(file: ReviewSubject & ReviewScope, runId: string, checked: Extract<CandidateCheck, { status: "pass" }>) {
   const { project, sourceRef, base, generation, authority } = file;
   const scope = "path" in file ? { path: file.path } : { paths: file.paths, verification: file.verification };
@@ -179,9 +190,11 @@ export async function stageReview(file: ReviewSubject & ReviewScope, runId: stri
     commit: checked.commit, tree: checked.tree, proofs: checked.proofs };
   const refs = reviewRefs(runId);
   const id = await line(project, ["hash-object", "-w", "--no-filters", "--stdin"], reviewJSON(record));
+  const progress = await line(project, ["for-each-ref", "--format=%(refname) %(objectname)", refs.progress]);
+  const release = progress ? progress.split("\n").map(ref => `delete ${ref}`) : [];
   const update = (operation: "create" | "verify") => transaction(project, [
     `verify ${sourceRef} ${base}`, `verify ${refs.discarded} ${"0".repeat(base.length)}`,
-    `${operation} ${refs.review} ${id}`, `${operation} ${refs.staged} ${checked.commit}`,
+    `${operation} ${refs.review} ${id}`, `${operation} ${refs.staged} ${checked.commit}`, ...release,
   ]);
   try {
     await update("create");

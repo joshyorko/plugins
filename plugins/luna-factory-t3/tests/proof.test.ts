@@ -171,6 +171,26 @@ test("receipt narration is unknown while a real failed diff check is false", asy
   assert.equal((await assessProof(root, actual, contract, failed, diffPredicate(base))).status, "false");
 });
 
+test("diff proof uses committed candidate attributes from a different checkout", async () => {
+  const { root } = await repository();
+  await writeFile(join(root, ".gitattributes"), "*.md -whitespace\n");
+  git(root, "add", ".gitattributes");
+  git(root, "commit", "-qm", "allow whitespace at source");
+  const base = git(root, "rev-parse", "HEAD");
+
+  await writeFile(join(root, ".gitattributes"), "*.md whitespace=trailing-space\n");
+  await writeFile(join(root, "docs/change.md"), "candidate with trailing space \n");
+  git(root, "add", "--all");
+  git(root, "commit", "-qm", "require clean whitespace in candidate");
+  const candidate = git(root, "rev-parse", "HEAD");
+  git(root, "checkout", "--quiet", "--detach", base);
+
+  assert.equal(git(root, "diff", "--check", base, candidate), "");
+  const [proof] = await executeProofs(root, contract, candidate, [diffPredicate(base)]);
+  assert.equal(proof.status, "false");
+  assert.equal(git(root, "status", "--porcelain"), "");
+});
+
 test("selectively retains unchanged path proof and invalidates changed paths and complete-tree checks", async () => {
   const { root, base, clean } = await repository();
   const expected = createHash("sha256").update("unchanged\n").digest("hex");

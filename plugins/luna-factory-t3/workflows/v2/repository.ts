@@ -1,7 +1,7 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { freezeSource, git, line, literalCandidatePath, objectId, requireCondition, type CandidateCheck } from "./candidate.ts";
+import { freezeSource, git, line, literalCandidatePath, objectId, pinCandidateProgress, requireCondition, type CandidateCheck } from "./candidate.ts";
 import { executeProofs, type PredicateSpec } from "./proof.ts";
 
 const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
@@ -97,16 +97,22 @@ async function rebuild(input: RepositoryInput, base: string, proposed: string, p
   }
 }
 
-export async function receiveBatch(input: RepositoryInput, base: string, proposed: string, paths: readonly string[]) {
+export async function receiveBatch(
+  input: RepositoryInput, base: string, proposed: string, paths: readonly string[], runId: string, checkpoint: string,
+) {
   requireCondition(objectId.test(base) && objectId.test(proposed) &&
     await line(input.project, ["cat-file", "-t", proposed]) === "commit", "Expected an exact proposed commit.");
   requireCondition(await line(input.project, ["rev-list", "--parents", "-n1", proposed]) === `${proposed} ${base}`,
     "Proposed commit must have the exact pinned batch base as its sole parent.");
   requireCondition(paths.every(path => input.paths.includes(path)), "Batch exceeds frozen authority.");
-  return (await rebuild(input, base, proposed, paths)).commit;
+  const { commit } = await rebuild(input, base, proposed, paths);
+  await pinCandidateProgress(input.project, runId, checkpoint, commit);
+  return commit;
 }
 
-export async function finishRepository(input: RepositoryInput, tip: string, predicates: readonly PredicateSpec[]):
+export async function finishRepository(
+  input: RepositoryInput, tip: string, predicates: readonly PredicateSpec[], runId: string, checkpoint: string,
+):
   Promise<Exclude<CandidateCheck, { status: "pass" }> | (Extract<CandidateCheck, { status: "pass" }> & { paths: string[] })> {
   const { project, base, generation, authority } = input;
   requireCondition(objectId.test(tip), "Expected an exact receiver commit.");
@@ -120,5 +126,6 @@ export async function finishRepository(input: RepositoryInput, tip: string, pred
   const failure = proofs.find(proof => proof.status === "unknown") ?? proofs.find(proof => proof.status === "false");
   if (failure) return { status: failure.status === "unknown" ? "unknown" : "false",
     reason: `${failure.criterion}: ${failure.reason ?? failure.status}` };
+  await pinCandidateProgress(project, runId, checkpoint, subject.commit);
   return { status: "pass", ...subject, proofs: proofs.map(proof => proof.bindingSha256) };
 }

@@ -161,9 +161,13 @@ test("receiver rebuilds dependent add, modify and delete batches into one exact 
   git(writer, "add", "--", sourcePath);
   git(writer, "commit", "-qm", "Update notice implementation");
   const first = git(writer, "rev-parse", "HEAD");
-  const receivedFirst = await receiveBatch(frozen, f.base, first, [sourcePath]);
-  await assert.rejects(receiveBatch(frozen, f.base, first, ["other.txt"]), /outside/);
-  await assert.rejects(receiveBatch(frozen, receivedFirst, first, [sourcePath]), /parent/);
+  const progress = `refs/luna-factory/progress/${runId}`;
+  const receivedFirst = await receiveBatch(frozen, f.base, first, [sourcePath], runId, "batch-1");
+  assert.equal(git(f.repo, "rev-parse", `${progress}/batch-1`), receivedFirst);
+  assert.equal(await receiveBatch(frozen, f.base, first, [sourcePath], runId, "batch-1"), receivedFirst);
+  git(f.repo, "prune", "--expire=now");
+  await assert.rejects(receiveBatch(frozen, f.base, first, ["other.txt"], runId, "batch-1"), /outside/);
+  await assert.rejects(receiveBatch(frozen, receivedFirst, first, [sourcePath], runId, "batch-2"), /parent/);
   git(writer, "checkout", "-q", "--detach", receivedFirst);
   await mkdir(join(writer, "test"));
   await writeFile(join(writer, files[1]), [
@@ -179,7 +183,7 @@ test("receiver rebuilds dependent add, modify and delete batches into one exact 
   git(writer, "add", "-A");
   git(writer, "commit", "-qm", "Update tests and remove obsolete file");
   const second = git(writer, "rev-parse", "HEAD");
-  const failedTip = await receiveBatch(frozen, receivedFirst, second, files.slice(1));
+  const failedTip = await receiveBatch(frozen, receivedFirst, second, files.slice(1), runId, "batch-2");
   git(writer, "checkout", "-q", "--detach", failedTip);
   const { NODE_TEST_CONTEXT: _testContext, ...env } = process.env;
   const runTests = () => execFileSync(process.execPath, ["--test", files[1]], {
@@ -191,11 +195,13 @@ test("receiver rebuilds dependent add, modify and delete batches into one exact 
   git(writer, "add", "--", sourcePath);
   git(writer, "commit", "-qm", "Correct deadline after test failure");
   const repair = git(writer, "rev-parse", "HEAD");
-  const tip = await receiveBatch(frozen, failedTip, repair, files);
+  const tip = await receiveBatch(frozen, failedTip, repair, files, runId, "repair");
   const fixed = { ...f.predicate, sha256: digest(large) };
-  assert.equal((await finishRepository(frozen, tip, [f.predicate])).status, "false");
-  const checked = await finishRepository(frozen, tip, [fixed]);
+  assert.equal((await finishRepository(frozen, tip, [f.predicate], runId, "verify-1")).status, "false");
+  const checked = await finishRepository(frozen, tip, [fixed], runId, "verify-2");
   assert.equal(checked.status, "pass");
+  assert.equal(git(f.repo, "rev-parse", `${progress}/verify-2`), checked.commit);
+  git(f.repo, "prune", "--expire=now");
   assert.equal(git(f.repo, "rev-list", "--parents", "-n1", checked.commit), checked.commit + " " + f.base);
   assert.equal(git(f.repo, "rev-parse", checked.commit + "^{tree}"), git(writer, "rev-parse", "HEAD^{tree}"));
   assert.deepEqual(checked.paths, [...files].sort());
@@ -203,6 +209,7 @@ test("receiver rebuilds dependent add, modify and delete batches into one exact 
   git(writer, "checkout", "-q", "--detach", checked.commit);
   assert.match(runTests(), /deadline is 18 UTC/);
   const review = await stageReview({ ...frozen, paths: checked.paths, verification: digest("test evidence") }, runId, checked);
+  assert.equal(git(f.repo, "for-each-ref", progress), "");
   assert.deepEqual(review.record.paths, [...files].sort());
   assert.equal("path" in review.record, false);
   assert.equal(review.record.verification, digest("test evidence"));
