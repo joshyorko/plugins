@@ -1,6 +1,6 @@
 ---
 name: luna-factory-t3
-description: Start or inspect native Luna Factory runs for fixed Git reports and reviewable one-file text replacements on T3 Code.
+description: Start or inspect native Luna Factory runs for fixed Git reports and reviewable repository code and test changes on T3 Code.
 ---
 
 # Luna Factory for T3
@@ -8,9 +8,9 @@ description: Start or inspect native Luna Factory runs for fixed Git reports and
 Use the installed `luna-factory` workflow. Resume an existing run by its ID with T3's workflow controls.
 
 1. Confirm the objective, mandatory acceptance criteria, and eligible registered local Git project. Use the canonical project root and full committed HEAD SHA, or the requested exact SHA if it matches HEAD. Check the project's worktree setup for unexpected effects. Use a trusted project under the existing Codex provider and T3 permissions.
-2. Use `finish: "report"` for read-only work and supply no write paths. Use `finish: "candidate"` only when the user explicitly authorizes replacement of one named, existing, non-executable UTF-8 text file. Candidate mode requires a clean named branch. The file and replacement can each contain at most 4096 bytes. If the requested scope exceeds this contract, explain the limit and stop.
-3. Use one fixed predicate per criterion, with criterion IDs `A1` through `A8` in order. Use `git.file-sha256` for a known byte digest, or `git.diff-check` for Git whitespace verification against the exact base. A whitespace check does not establish the meaning of the change. The operator judges semantic criteria from the actual diff before keeping a candidate. Keep secrets out of the payload, source file, and receipts.
-4. Pass `{input:{project,logicalKey,objective,generation,acceptance,authorizedWritePaths,predicates,finish,base}}` to the normal entrypoint. Use generation 1 for a new objective. Give each new payload a fresh logical key and transport key. Retry an ambiguous start with the exact same transport key and payload.
+2. Use `finish: "report"` for read-only work with no write paths, batches, or test commands. Use `finish: "candidate"` after the user explicitly authorizes literal paths and repository test commands. Use a clean named branch. Authorized regular files can be added, modified, or deleted. Include both paths for a rename. A run supports up to 128 paths, eight ordered batches, and eight approved test commands. Split larger work into dependent reviewed runs.
+3. Use one fixed predicate per criterion, with criterion IDs `A1` through `A8` in order. Use `git.file-sha256` for a known byte digest, or `git.diff-check` for Git whitespace verification against the exact base. Supply approved tests as `checks:[{id,argv}]`. Use one writer by default. Supply `batches:[{id,paths,dependsOn}]` when work benefits from ordered batches. Assign each authorized path once and list dependencies first. Keep secrets out of the payload and receipts.
+4. Pass `{input:{project,logicalKey,objective,generation,acceptance,authorizedWritePaths,predicates,finish,base,checks,batches}}` to the normal entrypoint. Omit candidate-only fields for reports and omit `batches` for a single writer. Use generation 1 for a new objective. Give each new payload a fresh logical key and transport key. Retry an ambiguous start with the exact same transport key and payload.
 
    ```sh
    t3 workflow start luna-factory --key "$run_key" --input "$payload" --json
@@ -26,4 +26,4 @@ Use the installed `luna-factory` workflow. Resume an existing run by its ID with
 
    This command records the operator's approval and creates a local branch for those exact bytes. Do not run it on the operator's behalf. Use `discard` in place of `keep` to revoke a staged review. Discard and keep compete atomically in Git. A T3 signal does not authorize retention. T3 cancellation and Git are separate stores. Keep requires a completed run, and discard revokes the staged Git review.
 
-The agent proposes text under approval-required permissions. Workflow code creates the Git candidate and runs fixed checks. Use the usual T3 controls to inspect or cancel a live run. If Workflows is off, ask the user to enable Settings → Labs → Workflows.
+Managed agents write and verify in approval-required T3 worktrees. Workflow code rebuilds and checks the authorized Git tree, and binds the managed test receipt to the review. Review the actual diff and test evidence before keeping it. Use the usual T3 controls to inspect or cancel a live run. If Workflows is off, ask the user to enable Settings → Labs → Workflows.

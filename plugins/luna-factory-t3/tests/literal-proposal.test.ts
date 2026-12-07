@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtemp, realpath, rm, writeFile, mkdir, symlink, chmod } from "node:fs/promises";
+import { mkdtemp, realpath, rm, writeFile, mkdir, symlink, chmod, unlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { boundedText, decideReview, digest, freezeFile, stageReview, verifyProposal } from "../workflows/v2/candidate.ts";
+
+import { freezeRepository, receiveBatch, finishRepository, planBatches } from "../workflows/v2/repository.ts";
 
 const path = "docs/notice.txt";
 const original = "Action may be required.\n";
@@ -139,4 +141,55 @@ test("discard and keep compete in Git and only one can commit", async t => {
     assert.equal(git(f.repo, "rev-parse", receiptRef), f.review.id);
     assert.equal(git(f.repo, "for-each-ref", discardedRef), "");
   }
+});
+
+test("receiver rebuilds dependent add, modify and delete batches into one exact review", async t => {
+  const f = await fixture(t);
+  const writer = await realpath(await mkdtemp(join(tmpdir(), "luna-factory-writer-")));
+  t.after(() => rm(writer, { recursive: true, force: true }));
+  git(f.repo, "worktree", "add", "--detach", writer, f.base);
+  const files = [path, "test/notice.test.mjs", "other.txt"];
+  const frozen = await freezeRepository({ ...f.input, paths: files });
+  const large = "// Acceptance fixture for the maintenance notice.\n".repeat(130) + "export const deadline = 18;\n";
+  await writeFile(join(writer, path), large);
+  git(writer, "add", "--", path);
+  git(writer, "commit", "-qm", "Update notice implementation");
+  const first = git(writer, "rev-parse", "HEAD");
+  const receivedFirst = await receiveBatch(frozen, f.base, first, [path]);
+  await assert.rejects(receiveBatch(frozen, f.base, first, ["other.txt"]), /outside/);
+  await assert.rejects(receiveBatch(frozen, receivedFirst, first, [path]), /parent/);
+  git(writer, "checkout", "-q", "--detach", receivedFirst);
+  await mkdir(join(writer, "test"));
+  await writeFile(join(writer, files[1]), "import assert from 'node:assert/strict';\nassert.equal(18, 18);\n");
+  await unlink(join(writer, "other.txt"));
+  git(writer, "add", "-A");
+  git(writer, "commit", "-qm", "Update tests and remove obsolete file");
+  const second = git(writer, "rev-parse", "HEAD");
+  const tip = await receiveBatch(frozen, receivedFirst, second, files.slice(1));
+  const fixed = { ...f.predicate, sha256: digest(large) };
+  assert.equal((await finishRepository(frozen, tip, [f.predicate])).status, "false");
+  const checked = await finishRepository(frozen, tip, [fixed]);
+  assert.equal(checked.status, "pass");
+  assert.equal(git(f.repo, "rev-list", "--parents", "-n1", checked.commit), checked.commit + " " + f.base);
+  assert.equal(git(f.repo, "rev-parse", checked.commit + "^{tree}"), git(writer, "rev-parse", "HEAD^{tree}"));
+  assert.deepEqual(checked.paths, [...files].sort());
+  assert.equal(git(f.repo, "status", "--porcelain=v1"), "");
+  const review = await stageReview({ ...frozen, paths: checked.paths, verification: digest("test evidence") }, runId, checked);
+  const keep = { kind: "keep" as const, completedReview: review.record };
+  const result = await decideReview(f.repo, runId, review.id, keep);
+  assert.equal(git(f.repo, "rev-parse", keepRef), checked.commit);
+  assert.deepEqual(await decideReview(f.repo, runId, review.id, keep), result);
+});
+
+test("batches must partition literal authority in dependency order", () => {
+  const batches = [
+    { id: "implementation", paths: ["src/notice.ts"], dependsOn: [] },
+    { id: "tests", paths: ["test/notice.test.ts"], dependsOn: ["implementation"] },
+  ];
+  const paths = batches.flatMap(batch => batch.paths);
+  assert.deepEqual(planBatches(paths, batches), batches);
+  assert.throws(() => planBatches(paths, [...batches].reverse()), /earlier/);
+  assert.throws(() => planBatches(paths, [batches[0]]), /cover/);
+  assert.throws(() => planBatches(paths, [batches[0], { ...batches[1], paths }]), /assigned/);
+  assert.throws(() => planBatches(["src", "src/notice.ts"]), /overlap/);
 });

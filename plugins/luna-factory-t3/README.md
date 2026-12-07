@@ -1,6 +1,6 @@
 # Luna Factory for T3
 
-Luna Factory on T3 runs fixed Git reports and prepares single-file text replacements for exact operator review.
+Luna Factory on T3 runs fixed Git reports and prepares repository code and test changes for exact operator review.
 
 ## Install
 
@@ -18,28 +18,31 @@ Start new runs with `$luna-factory-t3` or `t3 workflow start luna-factory`. The 
 
 ## Request a candidate
 
-In a registered local project, ask the skill to replace a specific existing text file and give the expected outcome. Candidate mode accepts one tracked, non-executable regular UTF-8 file. The original and replacement each have a 4096-byte limit. Use a clean named branch at the exact base SHA. Eligible requests include notices, short configuration files, and documentation fixes. Requests for multiple files, new files, binary data, executable files, and arbitrary verification commands fail closed when supplied as unsupported inputs.
+Use a registered, trusted local Git project on a clean named branch at the exact base SHA. Supply the objective, acceptance criteria, literal paths the operator authorizes, and the repository test commands the operator approves for this change. Candidate mode supports adding, modifying and deleting regular files, including executable files. A rename requires authorization for both paths. Symlinks, submodules, overlapping paths, and files outside the authorized set block review.
 
-For a direct CLI start, supply literal paths and one fixed Git predicate per acceptance criterion. This example checks whitespace. You verify the notice's meaning when you review the diff.
+The default is one managed writer. For dependent work, provide an ordered `batches` array whose entries have `id`, `paths`, and `dependsOn`. Assign every authorized path to exactly one batch and list dependencies before the batches that use them. Each batch receives the preceding accepted snapshot. A separate managed verifier checks the combined candidate. V2 allows one repair on a definite proof, test, or acceptance failure.
 
 ```sh
 base=$(git rev-parse HEAD)
 payload=$(jq -cn --arg project "$(pwd -P)" --arg base "$base" '{input:{
   project:$project, logicalKey:"maintenance-notice-1", generation:1,
-  objective:"Clarify when readers must save their work",
-  acceptance:[{id:"A1",text:"Tell readers to save before 18:00 UTC"}],
-  authorizedWritePaths:["docs/notice.txt"],
+  objective:"Clarify when readers must save their work and exercise the deadline in tests",
+  acceptance:[{id:"A1",text:"The notice says to save before 18:00 UTC and the test covers this deadline"}],
+  authorizedWritePaths:["src/notice.mjs","test/notice.test.mjs"],
   predicates:[{id:"whitespace",criterion:"A1",kind:"git.diff-check",baseCommit:$base}],
+  checks:[{id:"test",argv:["node","--test","test/notice.test.mjs"]}],
   finish:"candidate",base:$base
 }}')
 t3 workflow start luna-factory --key maintenance-notice-1 --input "$payload" --json
 ```
 
-Use `git.file-sha256` with `path` and `sha256` instead of `baseCommit` when you know the expected bytes. A candidate digest predicate must reference the authorized file. Use a fresh logical key and start key for a new objective. After an ambiguous response, repeat the exact start key and payload.
+Use one fixed Git predicate per criterion. Use `git.file-sha256` with `path` and `sha256` in place of `baseCommit` when you know the expected bytes of an authorized file. A whitespace predicate establishes whitespace cleanliness. Review the actual change against the acceptance criteria.
+
+A run accepts up to 128 literal paths, eight ordered batches, and eight test commands. A command accepts up to 32 arguments, each at most 1024 characters, with 16 KiB total JSON for all commands. These are workflow scope limits. Writer output carries a commit ID and the receiver uses local Git objects, so source files have no workflow per-file content cap. Divide larger changes into dependent runs with separately reviewed bases. Use a fresh logical key and start key for each new objective. After an ambiguous response, repeat the exact start key and payload.
 
 ## Review and keep
 
-Open the run in **Workflows** or use `t3 workflow show "$run_id" --json`. A completed candidate review identifies the commit, tree, base, authorized path, fixed proof digests, and review object ID. Inspect the actual diff with `git diff "$base" "$commit"`. The source checkout, index, and branch stay in place.
+Open the run in **Workflows** or use `t3 workflow show "$run_id" --json`. A completed candidate review identifies the commit, tree, base, changed paths, fixed proof digests, test receipt binding, and review object ID. Inspect the actual diff with `git diff "$base" "$commit"`. The source checkout, index, and branch stay in place.
 
 From the project root, run the following command only after you have reviewed and approved those exact bytes.
 

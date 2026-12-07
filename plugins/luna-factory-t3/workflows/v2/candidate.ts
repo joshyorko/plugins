@@ -15,7 +15,7 @@ const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 export const digest = (value: string) => createHash("sha256").update(value).digest("hex");
 
 export function literalCandidatePath(path: string): boolean {
-  return path.length <= 1024 && !/[\\\u0000-\u001f\u007f*?\[\]]/.test(path) &&
+  return path.length <= 1024 && path.isWellFormed() && !/[\\\u0000-\u001f\u007f*?\[\]]/.test(path) &&
     path.split("/").every((part) => part && part !== "." && part !== ".." && part.toLowerCase() !== ".git");
 }
 
@@ -23,13 +23,13 @@ export function boundedText(text: string): boolean {
   return text.isWellFormed() && !text.includes("\0") && Buffer.byteLength(text) <= MAX_TEXT_BYTES;
 }
 
-function git(repo: string, args: readonly string[], input?: string, index?: string): Promise<Buffer> {
+export function git(repo: string, args: readonly string[], input?: string, index?: string): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     const child = execFile("git", [
       "--no-replace-objects", "--no-pager", "--literal-pathspecs",
       "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "commit.gpgSign=false", ...args,
     ], {
-      cwd: repo, encoding: "buffer", timeout: 5000, killSignal: "SIGKILL", maxBuffer: 128 * 1024,
+      cwd: repo, encoding: "buffer", timeout: 5000, killSignal: "SIGKILL", maxBuffer: 2 * 1024 * 1024,
       env: {
         PATH: process.env.PATH, LC_ALL: "C", GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1",
         GIT_OPTIONAL_LOCKS: "0", GIT_TERMINAL_PROMPT: "0",
@@ -47,10 +47,10 @@ function git(repo: string, args: readonly string[], input?: string, index?: stri
   });
 }
 
-const line = async (repo: string, args: readonly string[], input?: string, index?: string) =>
+export const line = async (repo: string, args: readonly string[], input?: string, index?: string) =>
   (await git(repo, args, input, index)).toString("utf8").trimEnd();
 
-function requireCondition(condition: unknown, message: string): asserts condition {
+export function requireCondition(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(message);
 }
 
@@ -73,10 +73,7 @@ export interface FrozenFile extends CandidateInput {
   original: string;
 }
 
-export async function freezeFile(input: CandidateInput): Promise<FrozenFile> {
-  const { project, base, path, generation, authority } = input;
-  requireCondition(objectId.test(base) && literalCandidatePath(path) && digestPattern.test(authority) &&
-    Number.isSafeInteger(generation) && generation > 0, "Invalid candidate authority.");
+export async function freezeSource(project: string, base: string): Promise<string> {
   requireCondition(await realpath(project) === project &&
     await line(project, ["rev-parse", "--show-toplevel"]) === project, "Use the canonical Git project root.");
   const sourceRef = await line(project, ["symbolic-ref", "--quiet", "HEAD"]);
@@ -84,6 +81,14 @@ export async function freezeFile(input: CandidateInput): Promise<FrozenFile> {
     await line(project, ["cat-file", "-t", base]) === "commit", "Use a named source branch at the exact base.");
   const status = await git(project, ["status", "--porcelain=v1", "-z", "--untracked-files=all"]);
   requireCondition(status.length === 0, "The source worktree must be clean.");
+  return sourceRef;
+}
+
+export async function freezeFile(input: CandidateInput): Promise<FrozenFile> {
+  const { project, base, path, generation, authority } = input;
+  requireCondition(objectId.test(base) && literalCandidatePath(path) && digestPattern.test(authority) &&
+    Number.isSafeInteger(generation) && generation > 0, "Invalid candidate authority.");
+  const sourceRef = await freezeSource(project, base);
   const entry = decoder.decode(await git(project, ["ls-tree", "-z", base, "--", path]));
   const originalBlob = /^100644 blob ([0-9a-f]+)\t/.exec(entry)?.[1];
   requireCondition(originalBlob && objectId.test(originalBlob) &&
@@ -130,18 +135,22 @@ export async function verifyProposal(file: FrozenFile, text: string, predicates:
   }
 }
 
-export interface Review {
+interface ReviewSubject {
   project: string;
-  runId: string;
   sourceRef: string;
   base: string;
-  path: string;
   generation: number;
   authority: string;
+}
+
+type ReviewScope = { path: string } | { paths: string[]; verification: string };
+
+export type Review = ReviewSubject & ReviewScope & {
+  runId: string;
   commit: string;
   tree: string;
   proofs: string[];
-}
+};
 
 function reviewRefs(runId: string) {
   requireCondition(runIdPattern.test(runId), "Invalid T3 run ID.");
@@ -154,17 +163,19 @@ function reviewRefs(runId: string) {
 }
 
 function reviewJSON(review: Review): string {
-  const { project, runId, sourceRef, base, path, generation, authority, commit, tree, proofs } = review;
-  return JSON.stringify({ project, runId, sourceRef, base, path, generation, authority, commit, tree, proofs });
+  const { project, runId, sourceRef, base, generation, authority, commit, tree, proofs } = review;
+  const scope = "path" in review ? { path: review.path } : { paths: review.paths, verification: review.verification };
+  return JSON.stringify({ project, runId, sourceRef, base, ...scope, generation, authority, commit, tree, proofs });
 }
 
 function transaction(repo: string, commands: readonly string[]) {
   return git(repo, ["update-ref", "--no-deref", "--stdin"], commands.join("\n") + "\n");
 }
 
-export async function stageReview(file: FrozenFile, runId: string, checked: Extract<CandidateCheck, { status: "pass" }>) {
-  const { project, sourceRef, base, path, generation, authority } = file;
-  const record = { project, runId, sourceRef, base, path, generation, authority,
+export async function stageReview(file: ReviewSubject & ReviewScope, runId: string, checked: Extract<CandidateCheck, { status: "pass" }>) {
+  const { project, sourceRef, base, generation, authority } = file;
+  const scope = "path" in file ? { path: file.path } : { paths: file.paths, verification: file.verification };
+  const record = { project, runId, sourceRef, base, ...scope, generation, authority,
     commit: checked.commit, tree: checked.tree, proofs: checked.proofs };
   const refs = reviewRefs(runId);
   const id = await line(project, ["hash-object", "-w", "--no-filters", "--stdin"], reviewJSON(record));
@@ -182,11 +193,17 @@ export async function stageReview(file: FrozenFile, runId: string, checked: Extr
 
 export function isReview(value: unknown): value is Review {
   if (typeof value !== "object" || value === null ||
-    !("project" in value && "runId" in value && "sourceRef" in value && "base" in value && "path" in value &&
+    !("project" in value && "runId" in value && "sourceRef" in value && "base" in value &&
       "generation" in value && "authority" in value && "commit" in value && "tree" in value && "proofs" in value)) return false;
-  return typeof value.project === "string" && typeof value.runId === "string" && runIdPattern.test(value.runId) &&
+  const validScope = "path" in value
+    ? typeof value.path === "string" && literalCandidatePath(value.path) && !("paths" in value || "verification" in value)
+    : "paths" in value && Array.isArray(value.paths) && value.paths.length > 0 && value.paths.length <= 128 &&
+      value.paths.every((path, index, paths) => typeof path === "string" && literalCandidatePath(path) &&
+        (index === 0 || paths[index - 1] < path)) &&
+      "verification" in value && typeof value.verification === "string" && digestPattern.test(value.verification);
+  return validScope && typeof value.project === "string" && typeof value.runId === "string" && runIdPattern.test(value.runId) &&
     typeof value.sourceRef === "string" && isSourceRef(value.sourceRef) &&
-    typeof value.base === "string" && objectId.test(value.base) && typeof value.path === "string" && literalCandidatePath(value.path) &&
+    typeof value.base === "string" && objectId.test(value.base) &&
     typeof value.generation === "number" && Number.isSafeInteger(value.generation) && value.generation > 0 &&
     typeof value.authority === "string" && digestPattern.test(value.authority) &&
     typeof value.commit === "string" && objectId.test(value.commit) && typeof value.tree === "string" && objectId.test(value.tree) &&
@@ -200,7 +217,7 @@ export async function decideReview(project: string, runId: string, id: string, d
   const refs = reviewRefs(runId);
   requireCondition(await realpath(project) === project &&
     await line(project, ["rev-parse", "--show-toplevel"]) === project, "Use the canonical Git project root.");
-  requireCondition(Number(await line(project, ["cat-file", "-s", id])) <= 8192, "Invalid review object size.");
+  requireCondition(Number(await line(project, ["cat-file", "-s", id])) <= 1024 * 1024, "Invalid review object size.");
   const contents = decoder.decode(await git(project, ["cat-file", "blob", id]));
   const review: unknown = JSON.parse(contents);
   requireCondition(isReview(review) && review.project === project && review.runId === runId && reviewJSON(review) === contents,

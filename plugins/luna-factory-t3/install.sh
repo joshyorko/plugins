@@ -22,6 +22,7 @@ $revision:$package/workflows/v2/convergence.ts
 $revision:$package/workflows/v2/proof.ts
 $revision:$package/workflows/v2/candidate.ts
 $revision:$package/workflows/v2/review.ts
+$revision:$package/workflows/v2/repository.ts
 $revision:$package/skills/luna-factory-t3/SKILL.md
 $revision:$canonical/SKILL.md
 $revision:$canonical/references/routing-and-evidence.md
@@ -42,7 +43,7 @@ install_blob() {
 install_blob "$canonical/SKILL.md" "$policy/SKILL.md"
 install_blob "$canonical/references/routing-and-evidence.md" "$policy/references/routing-and-evidence.md"
 install_blob "$package/workflows/luna-factory.ts" "$workflows/luna-factory.ts"
-for helper in convergence proof candidate review; do
+for helper in convergence proof candidate review repository; do
   install_blob "$package/workflows/v2/$helper.ts" "$workflows/v2/$helper.ts"
 done
 install_blob "$package/workflows/luna-factory-v2.ts" "$workflows/luna-factory-v2.ts"
