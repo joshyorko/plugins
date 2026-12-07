@@ -1,25 +1,29 @@
 ---
 name: luna-factory-t3
-description: Use when the user explicitly asks for Luna Factory on T3 Code, including durable Luna-first repository work, worktree fan-out, independent verification, and local candidate approval.
+description: Start or inspect native Luna Factory runs for fixed Git reports and reviewable one-file text replacements on T3 Code.
 ---
 
 # Luna Factory for T3
 
-Start or inspect the native `luna-factory` workflow in the local T3 server. The workflow reads the original Luna Factory skill and routing reference from `luna-factory-policy/` in the server's workflow directory. Use those installed source snapshots for policy questions. A missing snapshot is an installation error.
+Use the installed `luna-factory` workflow. Resume an existing run by its ID with T3's workflow controls.
 
-## Start from a T3 conversation
-
-1. Confirm the user explicitly requested this workflow and supplied an objective, observable mandatory acceptance criteria, and the eligible local Git project. Resolve the registered project's canonical absolute root. Use the exact requested base commit if supplied, otherwise the workflow pins current committed HEAD. Identify any enabled project worktree setup scripts and any check with unknown effects before starting relevant work. Use managed T3 runtime mode. If the project or current conversation requires per-tool approval, retain that by setting `runtimeMode: "approval-required"`.
-2. Verify the local Codex catalog offers `gpt-6-luna` at Max. Use `orchestrator_capabilities` if available. The workflow starts one persistent Luna Max owner, routes admitted workers to the cheapest sufficient Luna effort, and makes Sol an optional bounded interrupt. Catalog support is distinct from observed execution.
-3. Set `finish` to `report` for read-only work. Use `candidate` only for an explicitly authorized local code change. Supply authorized verification commands as lists of executable and arguments in `checks`. A candidate requires at least one check. Use an empty array for report-only work without executable checks. Keep secrets out of the payload and receipts.
-4. Use the local T3 CLI:
+1. Confirm the objective, mandatory acceptance criteria, and eligible registered local Git project. Use the canonical project root and full committed HEAD SHA, or the requested exact SHA if it matches HEAD. Check the project's worktree setup for unexpected effects. Use a trusted project under the existing Codex provider and T3 permissions.
+2. Use `finish: "report"` for read-only work and supply no write paths. Use `finish: "candidate"` only when the user explicitly authorizes replacement of one named, existing, non-executable UTF-8 text file. Candidate mode requires a clean named branch. The file and replacement can each contain at most 4096 bytes. If the requested scope exceeds this contract, explain the limit and stop.
+3. Use one fixed predicate per criterion, with criterion IDs `A1` through `A8` in order. Use `git.file-sha256` for a known byte digest, or `git.diff-check` for Git whitespace verification against the exact base. A whitespace check does not establish the meaning of the change. The operator judges semantic criteria from the actual diff before keeping a candidate. Keep secrets out of the payload, source file, and receipts.
+4. Pass `{input:{project,logicalKey,objective,generation,acceptance,authorizedWritePaths,predicates,finish,base}}` to the normal entrypoint. Use generation 1 for a new objective. Give each new payload a fresh logical key and transport key. Retry an ambiguous start with the exact same transport key and payload.
 
    ```sh
    t3 workflow start luna-factory --key "$run_key" --input "$payload" --json
    t3 workflow show "$run_id" --json
    ```
 
-   The payload fields are `project`, `objective`, `acceptance` (array of strings), `finish`, `checks`, optional `base` (full local Git SHA), optional `runtimeMode` (`auto` by default or `approval-required`), and optional `sourceThread` (use `T3CODE_THREAD_ID` in a T3 conversation). Choose one key for the objective in this conversation. Reuse that exact key and payload on ambiguous submission, and retain the returned run ID. A request to start again with a different key authorizes a separate run.
-5. Report the run ID and current checkpoint. The user can inspect Workflows and open its owner or worker threads in T3. Answer any pending candidate approval only on the user's explicit instruction for that exact checkpoint and head. A failed acceptance gate cannot be overridden with a keep signal. If Workflows is off, ask the user to enable Settings → Labs → Workflows.
+5. Report the run ID and current checkpoint. For a completed review, show the exact commit, review object ID, and diff from the pinned base. The operator can retain that review from the project root:
 
-The workflow can keep an approved local candidate branch. Publishing, merging, deploying, destructive actions, and changing acceptance require a separately authorized operation. Use T3's existing workflow controls and the owner's thread for live steering. A change to the objective or acceptance needs a new authorized run. Use targeted P-Stack methods when they fit the engineering work.
+   ```sh
+   workflows="${T3CODE_WORKFLOWS:-${T3CODE_HOME:-$HOME/.t3}/workflows}"
+   node "$workflows/v2/review.ts" keep "$run_id" "$review_id"
+   ```
+
+   This command records the operator's approval and creates a local branch for those exact bytes. Do not run it on the operator's behalf. Use `discard` in place of `keep` to revoke a staged review. Discard and keep compete atomically in Git. A T3 signal does not authorize retention. T3 cancellation and Git are separate stores. Keep requires a completed run, and discard revokes the staged Git review.
+
+The agent proposes text under approval-required permissions. Workflow code creates the Git candidate and runs fixed checks. Use the usual T3 controls to inspect or cancel a live run. If Workflows is off, ask the user to enable Settings → Labs → Workflows.
