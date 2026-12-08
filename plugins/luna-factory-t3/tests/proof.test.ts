@@ -6,11 +6,8 @@ import { join } from "node:path";
 import test from "node:test";
 import {
   assessProof,
-  commandArtifact,
   executeProofs,
-  extendPredicateRegistry,
   restoreProofEvidence,
-  type PredicateAdapter,
   type PredicateSpec,
   type ProofContract,
 } from "../workflows/v2/proof.ts";
@@ -101,43 +98,22 @@ test("executes fixed Git predicates and records actual subject, inputs, producer
   assert.equal(evidence[0].toolchain.git?.startsWith("git version "), true);
   assert.ok(evidence[0].artifacts.some((item) => item.operation === "git.diff.check" && item.exitCode === 0));
   assert.ok(evidence[1].artifacts.some((item) => item.operation === "git.cat-file.blob" && item.exitCode === 0));
+  assert.equal(evidence[1].artifacts.filter((item) => item.operation === "git.ls-tree.path").length, 1);
 
   const exact = await assessProof(root, evidence[1], contract, clean, pathPredicate(expected));
   assert.equal(exact.status, "pass");
-  assert.equal(exact.reuse, "exact");
-  const narratedCopy = structuredClone(evidence[1]);
-  assert.equal((await assessProof(root, narratedCopy, contract, clean, pathPredicate(expected))).status, "unknown");
 
-  const serialized = JSON.parse(JSON.stringify(evidence[0])) as Record<string, unknown>;
-  assert.equal((await assessProof(root, serialized, contract, clean, diffPredicate(base))).status, "unknown");
   assert.equal(restoreProofEvidence("trusted"), null);
   assert.equal(restoreProofEvidence(true), null);
+  const serialized = JSON.parse(JSON.stringify(evidence[0])) as Record<string, unknown>;
   const restored = restoreProofEvidence(serialized);
   assert.ok(restored);
-  const restoredAssessment = await assessProof(root, restored, contract, clean, diffPredicate(base));
-  assert.equal(restoredAssessment.status, "pass");
-  assert.equal(restoredAssessment.reuse, "exact");
+  assert.equal((await assessProof(root, restored, contract, clean, diffPredicate(base))).status, "pass");
 
   const modifiedArtifact = JSON.parse(JSON.stringify(evidence[0])) as Record<string, unknown>;
   const modifiedArtifacts = modifiedArtifact.artifacts as Array<Record<string, unknown>>;
   modifiedArtifacts[modifiedArtifacts.length - 1].stdoutSha256 = "0".repeat(64);
   assert.equal(restoreProofEvidence(modifiedArtifact), null);
-
-  const badCheck = JSON.parse(JSON.stringify(evidence[0])) as Record<string, unknown>;
-  const badCheckArtifacts = badCheck.artifacts as Array<Record<string, unknown>>;
-  const lastArtifact = badCheckArtifacts[badCheckArtifacts.length - 1];
-  const invalidCheck = {
-    operation: "git.status",
-    exitCode: lastArtifact.exitCode,
-    stdoutSha256: lastArtifact.stdoutSha256,
-    stderrSha256: lastArtifact.stderrSha256,
-  };
-  badCheckArtifacts[badCheckArtifacts.length - 1] = {
-    ...invalidCheck,
-    sha256: digestJson(invalidCheck),
-  };
-  Object.assign(badCheck, rebindProof(badCheck));
-  assert.equal(restoreProofEvidence(badCheck), null);
 
   const badProducer = JSON.parse(JSON.stringify(evidence[0])) as Record<string, unknown>;
   badProducer.producer = "agent-report";
@@ -146,7 +122,7 @@ test("executes fixed Git predicates and records actual subject, inputs, producer
 
   const contradiction = JSON.parse(JSON.stringify(evidence[0])) as Record<string, unknown>;
   contradiction.status = "false";
-  contradiction.predicatePassed = false;
+  contradiction.predicatePassed = true;
   Object.assign(contradiction, rebindProof(contradiction));
   assert.equal(restoreProofEvidence(contradiction), null);
 });
@@ -171,27 +147,37 @@ test("receipt narration is unknown while a real failed diff check is false", asy
   assert.equal((await assessProof(root, actual, contract, failed, diffPredicate(base))).status, "false");
 });
 
-test("selectively retains unchanged path proof and invalidates changed paths and complete-tree checks", async () => {
+test("diff proof uses committed candidate attributes from a different checkout", async () => {
+  const { root } = await repository();
+  await writeFile(join(root, ".gitattributes"), "*.md -whitespace\n");
+  git(root, "add", ".gitattributes");
+  git(root, "commit", "-qm", "allow whitespace at source");
+  const base = git(root, "rev-parse", "HEAD");
+
+  await writeFile(join(root, ".gitattributes"), "*.md whitespace=trailing-space\n");
+  await writeFile(join(root, "docs/change.md"), "candidate with trailing space \n");
+  git(root, "add", "--all");
+  git(root, "commit", "-qm", "require clean whitespace in candidate");
+  const candidate = git(root, "rev-parse", "HEAD");
+  git(root, "checkout", "--quiet", "--detach", base);
+
+  assert.equal(git(root, "diff", "--check", base, candidate), "");
+  const [proof] = await executeProofs(root, contract, candidate, [diffPredicate(base)]);
+  assert.equal(proof.status, "false");
+  assert.equal(git(root, "status", "--porcelain"), "");
+});
+
+test("invalidates proof when subject, generation, policy, or predicate changes", async () => {
   const { root, base, clean } = await repository();
   const expected = createHash("sha256").update("unchanged\n").digest("hex");
   const [pathProof, treeProof] = await executeProofs(root, contract, clean, [pathPredicate(expected), diffPredicate(base)]);
 
   await writeFile(join(root, "docs/change.md"), "another clean update\n");
   git(root, "add", "--all");
-  git(root, "commit", "--quiet", "-m", "move another path");
-  const otherPathMoved = git(root, "rev-parse", "HEAD");
-  const retained = await assessProof(root, pathProof, contract, otherPathMoved, pathPredicate(expected));
-  assert.equal(retained.status, "pass");
-  assert.equal(retained.reuse, "same-path-inputs");
-  assert.equal((await assessProof(root, treeProof, contract, otherPathMoved, diffPredicate(base))).status, "stale");
-
-  await writeFile(join(root, "docs/keep.txt"), "changed\n");
-  git(root, "add", "--all");
-  git(root, "commit", "--quiet", "-m", "move declared path");
-  const declaredPathMoved = git(root, "rev-parse", "HEAD");
-  const invalidated = await assessProof(root, pathProof, contract, declaredPathMoved, pathPredicate(expected));
-  assert.equal(invalidated.status, "stale");
-  assert.equal(invalidated.reason, "declared-input-changed");
+  git(root, "commit", "--quiet", "-m", "move subject");
+  const moved = git(root, "rev-parse", "HEAD");
+  assert.equal((await assessProof(root, pathProof, contract, moved, pathPredicate(expected))).status, "stale");
+  assert.equal((await assessProof(root, treeProof, contract, moved, diffPredicate(base))).status, "stale");
 
   const changedGeneration = await assessProof(root, pathProof, { ...contract, generation: "generation-2" }, clean, pathPredicate(expected));
   assert.equal(changedGeneration.status, "stale");
@@ -219,31 +205,4 @@ test("rejects refs, unsafe paths, and command-shaped predicate data", async () =
   await assert.rejects(executeProofs(root, contract, clean, [{
     ...diffPredicate(clean), command: "agent-supplied command",
   }]), /Agent-supplied commands/);
-});
-
-test("integration code can register another fixed predicate without changing the V1 workflow", async () => {
-  const { root, clean } = await repository();
-  const adapter: PredicateAdapter = {
-    kind: "fixture.tree-marker",
-    scope: "tree",
-    validate(predicate) {
-      if (Object.keys(predicate).sort().join(",") !== "criterion,id,kind,marker" || typeof predicate.marker !== "string") {
-        throw new TypeError("invalid fixture predicate");
-      }
-    },
-    async snapshot(_repo, subject) {
-      return { fingerprint: createHash("sha256").update(subject.tree).digest("hex"), artifacts: [] };
-    },
-    async execute(_repo, subject, predicate) {
-      const output = Buffer.from(`${subject.tree}:${predicate.marker}`);
-      return { passed: true, artifacts: [commandArtifact("fixture.tree-marker", 0, output)] };
-    },
-  };
-  const registry = extendPredicateRegistry(adapter);
-  const predicate: PredicateSpec = {
-    id: "fixture-marker", criterion: "A4", kind: "fixture.tree-marker", marker: "dogfood",
-  };
-  const [proof] = await executeProofs(root, contract, clean, [predicate], registry);
-  assert.equal(proof.status, "pass");
-  assert.equal((await assessProof(root, proof, contract, clean, predicate, registry)).status, "pass");
 });

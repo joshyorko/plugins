@@ -590,3 +590,160 @@ test("invalid or stale subject cannot establish convergence or admit work", () =
     "converged",
   );
 });
+
+test("conflicting evidence blocks convergence as infrastructure-unknown and strict literal path checks reject malformed paths", () => {
+  const conflicting = decideOutcome(makeState({
+    evidence: [
+      { criterionId: "A1", generation: 7, subject, truth: "true", proof: "first" },
+      { criterionId: "A1", generation: 7, subject, truth: "true", proof: "second" },
+      { criterionId: "A2", generation: 7, subject, truth: "true", proof: "ok" },
+    ],
+  }));
+  assert.equal(conflicting.disposition, "infrastructure-unknown");
+  assert.equal(conflicting.criteria[0].reason, "conflicting-evidence");
+  assert.deepEqual(conflicting.remainingObligations, ["A1"]);
+
+  for (const malformed of ["bad\ud800.ts", "a".repeat(1025), "a\x00b.ts"]) {
+    assert.equal(rejectionReason(makeState(), task({ writePaths: [malformed] })), "invalid-write-path");
+  }
+});
+
+test("candidate-mode repair, criterion switch escalation, and unknown-check abstention flow cleanly through the reducer", () => {
+  const candidateObjective: FrozenObjective = {
+    id: "cand-1",
+    generation: 1,
+    criterionIds: ["A1", "A2"],
+    authorizedWritePaths: ["src/kernel.ts", "src/tests.ts"],
+    maxWaves: 3,
+    maxRepairs: 2,
+  };
+  const sha1 = "1".repeat(40);
+  const sha2 = "2".repeat(40);
+  const sha3 = "3".repeat(40);
+
+  // Wave 1: deterministic checks fail on sha1 -> repair for A1 admitted on wave 2.
+  const wave1Attempt: AttemptReceipt = {
+    candidateId: "candidate-A1",
+    logicalKey: "cand-1:A1",
+    criterionId: "A1",
+    generation: 1,
+    subject: sha1,
+    wave: 1,
+    attempt: 1,
+    status: "failed",
+    progress: true,
+    reason: "semantic-failure",
+    approach: "codex/gpt-6-luna/medium:initial",
+    writePaths: candidateObjective.authorizedWritePaths,
+  };
+  const wave1State: ConvergenceState = {
+    objective: candidateObjective,
+    generation: 1,
+    subject: sha1,
+    evidence: [
+      { criterionId: "A1", generation: 1, subject: sha1, truth: "false", reason: "semantic-failure" },
+      { criterionId: "A2", generation: 1, subject: sha1, truth: "false", reason: "semantic-failure" },
+    ],
+    attempts: [wave1Attempt],
+    obligations: [],
+    lastAdmittedWave: 1,
+    stopped: false,
+    cancelled: false,
+  };
+  const repairA1: CandidateTask = {
+    candidateId: "candidate-A1",
+    logicalKey: "cand-1:A1",
+    criterionId: "A1",
+    generation: 1,
+    subject: sha1,
+    wave: 2,
+    attempt: 2,
+    mode: "repair",
+    dependsOn: [],
+    necessary: true,
+    writePaths: candidateObjective.authorizedWritePaths,
+    approach: "codex/gpt-6-luna/high:repair-1",
+  };
+  const adm1 = decideAdmission(wave1State, [repairA1]);
+  assert.equal(adm1.admitted.length, 1);
+  assert.equal(decideOutcome(wave1State, adm1).disposition, "in-progress");
+
+  // Wave 2: repair fixes A1, semantic review fails A2 -> A2 task admitted on wave 3.
+  const wave2Attempt: AttemptReceipt = {
+    ...wave1Attempt,
+    subject: sha2,
+    wave: 2,
+    attempt: 2,
+    status: "verified",
+    reason: undefined,
+    approach: repairA1.approach,
+  };
+  const wave2State: ConvergenceState = {
+    objective: candidateObjective,
+    generation: 1,
+    subject: sha2,
+    evidence: [
+      { criterionId: "A1", generation: 1, subject: sha2, truth: "true", proof: "check-digest-2" },
+      { criterionId: "A2", generation: 1, subject: sha2, truth: "false", reason: "semantic-failure" },
+    ],
+    attempts: [wave1Attempt, wave2Attempt],
+    obligations: [],
+    lastAdmittedWave: 2,
+    stopped: false,
+    cancelled: false,
+  };
+  const repairA2: CandidateTask = {
+    candidateId: "candidate-A2",
+    logicalKey: "cand-1:A2",
+    criterionId: "A2",
+    generation: 1,
+    subject: sha2,
+    wave: 3,
+    attempt: 1,
+    mode: "initial",
+    dependsOn: [],
+    necessary: true,
+    writePaths: candidateObjective.authorizedWritePaths,
+    approach: "anthropic/claude/high:repair-2",
+  };
+  const adm2 = decideAdmission(wave2State, [repairA2]);
+  assert.equal(adm2.admitted.length, 1);
+  assert.equal(decideOutcome(wave2State, adm2).disposition, "in-progress");
+
+  // Wave 3: both criteria proven -> converges even at maxWaves.
+  const converged = decideOutcome({
+    objective: candidateObjective,
+    generation: 1,
+    subject: sha3,
+    evidence: [
+      { criterionId: "A1", generation: 1, subject: sha3, truth: "true", proof: "check-digest-3" },
+      { criterionId: "A2", generation: 1, subject: sha3, truth: "true", proof: "semantic-digest-3" },
+    ],
+    attempts: [
+      wave1Attempt,
+      wave2Attempt,
+      { ...repairA2, subject: sha3, status: "verified", progress: true },
+    ],
+    obligations: [],
+    lastAdmittedWave: 3,
+    stopped: false,
+    cancelled: false,
+  });
+  assert.equal(converged.disposition, "converged");
+  assert.deepEqual(converged.remainingObligations, []);
+
+  // Dirty worktree / unknown check -> infrastructure-unknown abstention, never converged.
+  const unknownCheck = decideOutcome({
+    objective: candidateObjective,
+    generation: 1,
+    subject: sha3,
+    evidence: [],
+    attempts: [{ ...wave1Attempt, subject: sha3, status: "unknown", progress: false, reason: "infrastructure" }],
+    obligations: [],
+    lastAdmittedWave: 1,
+    stopped: false,
+    cancelled: false,
+  });
+  assert.equal(unknownCheck.disposition, "infrastructure-unknown");
+  assert.ok(unknownCheck.remainingObligations.some((o) => o.startsWith("writer-cessation:")));
+});

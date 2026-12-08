@@ -1,42 +1,13 @@
+import { isLiteralPath, objectId } from "./git.ts";
+
 export type CriterionTruth = "true" | "false" | "unknown";
-
 export type EvidenceReason =
-  | "missing-proof"
-  | "semantic-failure"
-  | "infrastructure"
-  | "authority"
-  | "stale-subject"
-  | "stale-generation"
-  | "conflicting-evidence";
-
+  | "missing-proof" | "semantic-failure" | "infrastructure" | "authority"
+  | "stale-subject" | "stale-generation" | "conflicting-evidence";
 export type CriterionEvidence =
-  | {
-      readonly criterionId: string;
-      readonly generation: number;
-      readonly subject: string;
-      readonly truth: "true";
-      readonly proof: string;
-    }
-  | {
-      readonly criterionId: string;
-      readonly generation: number;
-      readonly subject: string;
-      readonly truth: "false";
-      readonly reason: "semantic-failure" | "infrastructure" | "authority";
-    }
-  | {
-      readonly criterionId: string;
-      readonly generation: number;
-      readonly subject: string;
-      readonly truth: "unknown";
-      readonly reason:
-        | "missing-proof"
-        | "infrastructure"
-        | "authority"
-        | "stale-subject"
-        | "stale-generation"
-        | "conflicting-evidence";
-    };
+  | { readonly criterionId: string; readonly generation: number; readonly subject: string; readonly truth: "true"; readonly proof: string }
+  | { readonly criterionId: string; readonly generation: number; readonly subject: string; readonly truth: "false"; readonly reason: "semantic-failure" | "infrastructure" | "authority" }
+  | { readonly criterionId: string; readonly generation: number; readonly subject: string; readonly truth: "unknown"; readonly reason: Exclude<EvidenceReason, "semantic-failure"> };
 
 export interface FrozenObjective {
   readonly id: string;
@@ -47,19 +18,8 @@ export interface FrozenObjective {
   readonly maxRepairs: number;
 }
 
-export type AttemptStatus =
-  | "admitted"
-  | "running"
-  | "verified"
-  | "failed"
-  | "unknown"
-  | "cancelled";
-
-export type AttemptReason =
-  | "semantic-failure"
-  | "infrastructure"
-  | "authority"
-  | "unknown";
+export type AttemptStatus = "admitted" | "running" | "verified" | "failed" | "unknown" | "cancelled";
+export type AttemptReason = "semantic-failure" | "infrastructure" | "authority" | "unknown";
 
 export interface AttemptReceipt {
   readonly candidateId: string;
@@ -107,81 +67,39 @@ export interface CandidateTask {
 }
 
 export type AdmissionReason =
-  | "cancelled"
-  | "stopped"
-  | "invalid-context"
-  | "invalid-identity"
-  | "identity-conflict"
-  | "stale-generation"
-  | "stale-subject"
-  | "unknown-criterion"
-  | "criterion-already-proven"
-  | "unnecessary"
-  | "duplicate-work"
-  | "duplicate-attempt"
-  | "attempt-order"
-  | "task-already-complete"
-  | "task-cancelled"
-  | "authority-blocked"
-  | "dependency-unverified"
-  | "dependency-failed"
-  | "dependency-unknown"
-  | "dependency-cancelled"
-  | "dependency-stale"
-  | "invalid-write-path"
-  | "unauthorized-write-path"
-  | "overlapping-write-paths"
-  | "prior-wave-active"
-  | "wave-order"
-  | "wave-budget-exhausted"
-  | "repair-budget-exhausted"
-  | "plateau-diagnosis-required"
-  | "plateau-approach-not-distinct"
-  | "plateau-replan-exhausted";
+  | "cancelled" | "stopped" | "invalid-context" | "invalid-identity" | "identity-conflict"
+  | "stale-generation" | "stale-subject" | "unknown-criterion" | "criterion-already-proven"
+  | "unnecessary" | "duplicate-work" | "duplicate-attempt" | "attempt-order"
+  | "task-already-complete" | "task-cancelled" | "authority-blocked"
+  | "dependency-unverified" | "dependency-failed" | "dependency-unknown" | "dependency-cancelled" | "dependency-stale"
+  | "invalid-write-path" | "unauthorized-write-path" | "overlapping-write-paths"
+  | "prior-wave-active" | "wave-order" | "wave-budget-exhausted" | "repair-budget-exhausted"
+  | "plateau-diagnosis-required" | "plateau-approach-not-distinct" | "plateau-replan-exhausted";
 
 export interface CandidateRejection {
   readonly candidateId: string;
   readonly attemptId: string;
   readonly reason: AdmissionReason;
 }
-
 export interface AdmissionDecision {
   readonly admitted: readonly CandidateTask[];
   readonly rejected: readonly CandidateRejection[];
 }
 
 export type Disposition =
-  | "converged"
-  | "in-progress"
-  | "stopped"
-  | "cancelled"
-  | "semantic-failure"
-  | "infrastructure-unknown"
-  | "authority-blocked"
-  | "exhausted"
-  | "quiescent";
-
+  | "converged" | "in-progress" | "stopped" | "cancelled" | "semantic-failure"
+  | "infrastructure-unknown" | "authority-blocked" | "exhausted" | "quiescent";
 export type OutcomeReason =
-  | "all-criteria-proven"
-  | "work-in-flight"
-  | "stop-requested"
-  | "cancel-requested"
-  | "semantic-failure"
-  | "infrastructure-unknown"
-  | "authority-missing"
-  | "wave-budget-exhausted"
-  | "repair-budget-exhausted"
-  | "plateau-replan-exhausted"
-  | "unresolved-obligations"
-  | "missing-or-stale-proof"
-  | "admission-blocked";
+  | "all-criteria-proven" | "work-in-flight" | "stop-requested" | "cancel-requested"
+  | "semantic-failure" | "infrastructure-unknown" | "authority-missing"
+  | "wave-budget-exhausted" | "repair-budget-exhausted" | "plateau-replan-exhausted"
+  | "unresolved-obligations" | "missing-or-stale-proof" | "admission-blocked";
 
 export interface CriterionStatus {
   readonly criterionId: string;
   readonly truth: CriterionTruth;
   readonly reason?: EvidenceReason;
 }
-
 export interface ConvergenceOutcome {
   readonly generation: number;
   readonly subject: string;
@@ -192,142 +110,91 @@ export interface ConvergenceOutcome {
   readonly blockers: readonly AdmissionReason[];
 }
 
-const activeStatuses: readonly AttemptStatus[] = ["admitted", "running"];
-const failedStatuses: readonly AttemptStatus[] = ["failed", "unknown"];
+const isActive = (status: AttemptStatus) => status === "admitted" || status === "running";
+const isFailed = (status: AttemptStatus) => status === "failed" || status === "unknown";
+const pathsOverlap = (a: string, b: string) => a === b || a.startsWith(b + "/") || b.startsWith(a + "/");
+const hasOverlap = (left: readonly string[], right: readonly string[]) =>
+  left.some((a) => right.some((b) => pathsOverlap(a, b)));
+const workKey = (criterionId: string, logicalKey: string) => JSON.stringify([criterionId, logicalKey]);
 
-export function candidateIdentity(generation: number, candidateId: string): string {
-  return String(generation) + ":" + candidateId.length + ":" + candidateId;
+export const candidateIdentity = (generation: number, candidateId: string) =>
+  `${generation}:${candidateId.length}:${candidateId}`;
+export const attemptIdentity = (generation: number, candidateId: string, attempt: number) =>
+  `${candidateIdentity(generation, candidateId)}:${attempt}`;
+export const isExactGitSubject = (subject: string) => objectId.test(subject);
+
+interface AttemptIndex {
+  readonly byCandidate: Map<string, AttemptReceipt[]>;
+  readonly logicalOwners: Map<string, Set<string>>;
+  readonly activePriorWave: boolean;
+  readonly anyActive: boolean;
+  readonly unknownPaths: string[];
+  readonly unresolvedWriters: AttemptReceipt[];
 }
 
-export function attemptIdentity(generation: number, candidateId: string, attempt: number): string {
-  return candidateIdentity(generation, candidateId) + ":" + String(attempt);
-}
+function indexGenerationAttempts(state: ConvergenceState): AttemptIndex {
+  const byCandidate = new Map<string, AttemptReceipt[]>();
+  const logicalOwners = new Map<string, Set<string>>();
+  const unknownPaths: string[] = [];
+  const unresolvedWriters: AttemptReceipt[] = [];
+  let activePriorWave = false;
+  let anyActive = false;
 
-export function isExactGitSubject(subject: string): boolean {
-  return /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(subject);
-}
+  for (const item of state.attempts) {
+    if (item.generation !== state.generation) continue;
+    const list = byCandidate.get(item.candidateId);
+    if (list) list.push(item);
+    else byCandidate.set(item.candidateId, [item]);
 
-function isLiteralRepositoryPath(path: string): boolean {
-  if (
-    !path ||
-    path.startsWith("/") ||
-    path.includes("\\") ||
-    path.includes("*") ||
-    path.includes("?") ||
-    path.includes("[") ||
-    path.includes("]") ||
-    /[\u0000-\u001f\u007f]/.test(path)
-  ) {
-    return false;
+    const key = workKey(item.criterionId, item.logicalKey);
+    const owners = logicalOwners.get(key);
+    if (owners) owners.add(item.candidateId);
+    else logicalOwners.set(key, new Set([item.candidateId]));
+
+    if (isActive(item.status)) {
+      anyActive = true;
+      if (item.wave <= state.lastAdmittedWave) activePriorWave = true;
+    }
+    if (item.status === "unknown") {
+      unknownPaths.push(...item.writePaths);
+      if (item.writePaths.length > 0) unresolvedWriters.push(item);
+    }
   }
-  return path.split("/").every(
-    (part) => part !== "" && part !== "." && part !== ".." && part.toLowerCase() !== ".git",
-  );
+  for (const list of byCandidate.values()) list.sort((a, b) => b.attempt - a.attempt);
+  return { byCandidate, logicalOwners, activePriorWave, anyActive, unknownPaths, unresolvedWriters };
+}
+
+function latestOf(index: AttemptIndex, candidateId: string): AttemptReceipt | undefined {
+  const list = index.byCandidate.get(candidateId);
+  if (!list || list.length === 0) return undefined;
+  return list.length > 1 && list[0].attempt === list[1].attempt ? undefined : list[0];
 }
 
 function isValidContext(state: ConvergenceState): boolean {
-  const objective = state.objective;
-  return (
-    objective.id.trim().length > 0 &&
-    Number.isInteger(objective.generation) &&
-    objective.generation > 0 &&
-    objective.criterionIds.length > 0 &&
-    objective.criterionIds.every((id) => id.trim().length > 0) &&
-    new Set(objective.criterionIds).size === objective.criterionIds.length &&
-    objective.authorizedWritePaths.every(isLiteralRepositoryPath) &&
-    state.generation === objective.generation &&
-    isExactGitSubject(state.subject) &&
-    Number.isInteger(state.lastAdmittedWave) &&
-    state.lastAdmittedWave >= 0 &&
-    Number.isInteger(objective.maxWaves) &&
-    objective.maxWaves > 0 &&
-    Number.isInteger(objective.maxRepairs) &&
-    objective.maxRepairs >= 0
-  );
-}
-
-function pathsOverlap(left: string, right: string): boolean {
-  return left === right || left.startsWith(right + "/") || right.startsWith(left + "/");
-}
-
-function tupleKey(parts: readonly (string | number)[]): string {
-  return JSON.stringify(parts);
-}
-
-function latestAttempt(
-  attempts: readonly AttemptReceipt[],
-  generation: number,
-  candidateId: string,
-): AttemptReceipt | undefined {
-  const matching = attempts
-    .filter((attempt) => attempt.generation === generation && attempt.candidateId === candidateId)
-    .slice()
-    .sort((left, right) => right.attempt - left.attempt);
-  if (matching.length > 1 && matching[0].attempt === matching[1].attempt) return undefined;
-  return matching[0];
+  const { objective: o } = state;
+  return o.id.trim().length > 0 && Number.isInteger(o.generation) && o.generation > 0 &&
+    o.criterionIds.length > 0 && o.criterionIds.every((id) => id.trim().length > 0) &&
+    new Set(o.criterionIds).size === o.criterionIds.length &&
+    o.authorizedWritePaths.every(isLiteralPath) && state.generation === o.generation &&
+    isExactGitSubject(state.subject) && Number.isInteger(state.lastAdmittedWave) && state.lastAdmittedWave >= 0 &&
+    Number.isInteger(o.maxWaves) && o.maxWaves > 0 && Number.isInteger(o.maxRepairs) && o.maxRepairs >= 0;
 }
 
 function currentCriterion(state: ConvergenceState, criterionId: string): CriterionStatus {
-  if (state.generation !== state.objective.generation) {
-    return { criterionId, truth: "unknown", reason: "stale-generation" };
-  }
-  if (!isExactGitSubject(state.subject)) {
-    return { criterionId, truth: "unknown", reason: "stale-subject" };
-  }
-  const matching = state.evidence.filter(
-    (item) =>
-      item.criterionId === criterionId &&
-      item.generation === state.generation &&
-      item.subject === state.subject,
-  );
-  if (matching.length > 1) {
-    return { criterionId, truth: "unknown", reason: "conflicting-evidence" };
-  }
+  if (state.generation !== state.objective.generation) return { criterionId, truth: "unknown", reason: "stale-generation" };
+  if (!isExactGitSubject(state.subject)) return { criterionId, truth: "unknown", reason: "stale-subject" };
+  const matching = state.evidence.filter((e) => e.criterionId === criterionId && e.generation === state.generation && e.subject === state.subject);
+  if (matching.length > 1) return { criterionId, truth: "unknown", reason: "conflicting-evidence" };
   const proof = matching[0];
-  if (proof?.truth === "true") {
-    return proof.proof.trim()
-      ? { criterionId, truth: "true" }
-      : { criterionId, truth: "unknown", reason: "missing-proof" };
-  }
+  if (proof?.truth === "true") return proof.proof.trim() ? { criterionId, truth: "true" } : { criterionId, truth: "unknown", reason: "missing-proof" };
   if (proof) return { criterionId, truth: proof.truth, reason: proof.reason };
-  const stale = state.evidence.some((item) => item.criterionId === criterionId);
-  return {
-    criterionId,
-    truth: "unknown",
-    reason: stale ? "stale-subject" : "missing-proof",
-  };
+  return { criterionId, truth: "unknown", reason: state.evidence.some((e) => e.criterionId === criterionId) ? "stale-subject" : "missing-proof" };
 }
 
-function noProgressStreak(
-  attempts: readonly AttemptReceipt[],
-  task: CandidateTask,
-): readonly AttemptReceipt[] {
-  const matching = attempts
-    .filter(
-      (item) =>
-        item.generation === task.generation &&
-        item.candidateId === task.candidateId &&
-        item.criterionId === task.criterionId &&
-        item.logicalKey === task.logicalKey,
-    )
-    .slice()
-    .sort((left, right) => right.attempt - left.attempt);
-  const streak: AttemptReceipt[] = [];
-  for (const item of matching) {
-    if (!failedStatuses.includes(item.status) || item.progress) break;
-    streak.push(item);
-  }
-  return streak;
-}
-
-function dependencyReason(state: ConvergenceState, dependencyId: string): AdmissionReason | undefined {
-  const attempts = state.attempts.filter(
-    (attempt) => attempt.generation === state.generation && attempt.candidateId === dependencyId,
-  );
-  if (!attempts.length) return "dependency-unverified";
-  const latest = latestAttempt(state.attempts, state.generation, dependencyId);
+function dependencyReason(index: AttemptIndex, subject: string, dependencyId: string): AdmissionReason | undefined {
+  const latest = latestOf(index, dependencyId);
   if (!latest) return "dependency-unverified";
-  if (latest.subject !== state.subject) return "dependency-stale";
+  if (latest.subject !== subject) return "dependency-stale";
   if (latest.status === "verified") return undefined;
   if (latest.status === "failed") return "dependency-failed";
   if (latest.status === "unknown") return "dependency-unknown";
@@ -335,318 +202,165 @@ function dependencyReason(state: ConvergenceState, dependencyId: string): Admiss
   return "dependency-unverified";
 }
 
-export function decideAdmission(
-  state: ConvergenceState,
-  candidates: readonly CandidateTask[],
-): AdmissionDecision {
-  const reasons = new Map<number, AdmissionReason>();
-  const rejected: CandidateRejection[] = [];
-  const reject = (index: number, reason: AdmissionReason) => {
-    if (!reasons.has(index)) reasons.set(index, reason);
-  };
+function noProgressStreak(history: readonly AttemptReceipt[], task: CandidateTask): AttemptReceipt[] {
+  const streak: AttemptReceipt[] = [];
+  for (const item of history) {
+    if (item.criterionId !== task.criterionId || item.logicalKey !== task.logicalKey) continue;
+    if (!isFailed(item.status) || item.progress) break;
+    streak.push(item);
+  }
+  return streak;
+}
 
+function rejectGrouped(
+  candidates: readonly CandidateTask[],
+  keyOf: (task: CandidateTask) => string,
+  shouldReject: (indexes: readonly number[]) => boolean,
+  reason: AdmissionReason,
+  reject: (index: number, reason: AdmissionReason) => void,
+): void {
+  const groups = new Map<string, number[]>();
+  candidates.forEach((task, index) => {
+    const key = keyOf(task);
+    const list = groups.get(key);
+    if (list) list.push(index);
+    else groups.set(key, [index]);
+  });
+  for (const indexes of groups.values()) {
+    if (shouldReject(indexes)) indexes.forEach((index) => reject(index, reason));
+  }
+}
+
+export function decideAdmission(state: ConvergenceState, candidates: readonly CandidateTask[]): AdmissionDecision {
+  const reasons = new Map<number, AdmissionReason>();
+  const reject = (index: number, reason: AdmissionReason) => { if (!reasons.has(index)) reasons.set(index, reason); };
   const contextValid = isValidContext(state);
 
-  const duplicateGroups = new Map<string, number[]>();
-  const identityGroups = new Map<string, number[]>();
-  candidates.forEach((task, index) => {
-    const logicalKey = tupleKey([task.generation, task.criterionId, task.logicalKey]);
-    const identityKey = tupleKey([task.generation, task.candidateId, task.attempt]);
-    duplicateGroups.set(logicalKey, [...(duplicateGroups.get(logicalKey) ?? []), index]);
-    identityGroups.set(identityKey, [...(identityGroups.get(identityKey) ?? []), index]);
-  });
-  for (const indexes of duplicateGroups.values()) {
-    if (indexes.length > 1) indexes.forEach((index) => reject(index, "duplicate-work"));
-  }
-  for (const indexes of identityGroups.values()) {
-    if (indexes.length > 1) indexes.forEach((index) => reject(index, "duplicate-attempt"));
-  }
+  rejectGrouped(candidates, (t) => JSON.stringify([t.generation, t.criterionId, t.logicalKey]), (i) => i.length > 1, "duplicate-work", reject);
+  rejectGrouped(candidates, (t) => JSON.stringify([t.generation, t.candidateId, t.attempt]), (i) => i.length > 1, "duplicate-attempt", reject);
+  rejectGrouped(candidates, (t) => candidateIdentity(t.generation, t.candidateId),
+    (i) => new Set(i.map((idx) => candidates[idx].logicalKey)).size > 1, "identity-conflict", reject);
 
-  const sameCandidateGroups = new Map<string, number[]>();
-  candidates.forEach((task, index) => {
-    const identityKey = candidateIdentity(task.generation, task.candidateId);
-    sameCandidateGroups.set(identityKey, [...(sameCandidateGroups.get(identityKey) ?? []), index]);
-  });
-  for (const indexes of sameCandidateGroups.values()) {
-    const logicalKeys = new Set(indexes.map((index) => candidates[index].logicalKey));
-    if (logicalKeys.size > 1) indexes.forEach((index) => reject(index, "identity-conflict"));
-  }
+  const index = indexGenerationAttempts(state);
 
-  const activePriorWave = state.attempts.some(
-    (attempt) =>
-      attempt.generation === state.generation &&
-      activeStatuses.includes(attempt.status) &&
-      attempt.wave <= state.lastAdmittedWave,
-  );
-  const unknownPriorWritePaths = state.attempts
-    .filter((attempt) => attempt.generation === state.generation && attempt.status === "unknown")
-    .flatMap((attempt) => attempt.writePaths);
-
-  candidates.forEach((task, index) => {
-    if (state.cancelled) return reject(index, "cancelled");
-    if (state.stopped) return reject(index, "stopped");
-    if (!contextValid) return reject(index, "invalid-context");
-    if (reasons.has(index)) return;
-    if (
-      !task.candidateId.trim() ||
-      !task.logicalKey.trim() ||
-      !Number.isInteger(task.attempt) ||
-      task.attempt < 1 ||
-      !Number.isInteger(task.wave) ||
-      task.wave < 1
-    ) return reject(index, "invalid-identity");
-    if (task.generation !== state.generation) return reject(index, "stale-generation");
-    if (task.subject !== state.subject || !isExactGitSubject(task.subject)) {
-      return reject(index, "stale-subject");
-    }
-    if (!state.objective.criterionIds.includes(task.criterionId)) {
-      return reject(index, "unknown-criterion");
-    }
+  candidates.forEach((task, pos) => {
+    if (state.cancelled) return reject(pos, "cancelled");
+    if (state.stopped) return reject(pos, "stopped");
+    if (!contextValid) return reject(pos, "invalid-context");
+    if (reasons.has(pos)) return;
+    if (!task.candidateId.trim() || !task.logicalKey.trim() || !Number.isInteger(task.attempt) || task.attempt < 1 ||
+        !Number.isInteger(task.wave) || task.wave < 1) return reject(pos, "invalid-identity");
+    if (task.generation !== state.generation) return reject(pos, "stale-generation");
+    if (task.subject !== state.subject || !isExactGitSubject(task.subject)) return reject(pos, "stale-subject");
+    if (!state.objective.criterionIds.includes(task.criterionId)) return reject(pos, "unknown-criterion");
     const criterion = currentCriterion(state, task.criterionId);
-    if (criterion.truth === "true") {
-      return reject(index, "criterion-already-proven");
-    }
-    if (criterion.reason === "authority") return reject(index, "authority-blocked");
-    if (!task.necessary) return reject(index, "unnecessary");
-    if (activePriorWave) return reject(index, "prior-wave-active");
-    if (task.wave > state.objective.maxWaves) return reject(index, "wave-budget-exhausted");
-    if (task.wave !== state.lastAdmittedWave + 1) return reject(index, "wave-order");
-    if (task.attempt > state.objective.maxRepairs + 1) {
-      return reject(index, "repair-budget-exhausted");
-    }
+    if (criterion.truth === "true") return reject(pos, "criterion-already-proven");
+    if (criterion.reason === "authority") return reject(pos, "authority-blocked");
+    if (!task.necessary) return reject(pos, "unnecessary");
+    if (index.activePriorWave) return reject(pos, "prior-wave-active");
+    if (task.wave > state.objective.maxWaves) return reject(pos, "wave-budget-exhausted");
+    if (task.wave !== state.lastAdmittedWave + 1) return reject(pos, "wave-order");
+    if (task.attempt > state.objective.maxRepairs + 1) return reject(pos, "repair-budget-exhausted");
 
-    const history = state.attempts.filter(
-      (attempt) =>
-        attempt.generation === task.generation &&
-        attempt.candidateId === task.candidateId,
-    );
-    if (
-      history.some(
-        (attempt) =>
-          attempt.criterionId !== task.criterionId ||
-          attempt.logicalKey !== task.logicalKey,
-      )
-    ) return reject(index, "identity-conflict");
+    const history = index.byCandidate.get(task.candidateId) ?? [];
+    if (history.some((a) => a.criterionId !== task.criterionId || a.logicalKey !== task.logicalKey)) return reject(pos, "identity-conflict");
+    const owners = index.logicalOwners.get(workKey(task.criterionId, task.logicalKey));
+    if (owners && [...owners].some((id) => id !== task.candidateId)) return reject(pos, "duplicate-work");
 
-    const sameWork = state.attempts.some(
-      (attempt) =>
-        attempt.generation === task.generation &&
-        attempt.criterionId === task.criterionId &&
-        attempt.logicalKey === task.logicalKey &&
-        attempt.candidateId !== task.candidateId,
-    );
-    if (sameWork) return reject(index, "duplicate-work");
-
-    const latest = latestAttempt(state.attempts, task.generation, task.candidateId);
+    const latest = latestOf(index, task.candidateId);
     if (!latest) {
-      if (task.mode !== "initial" || task.attempt !== 1) return reject(index, "attempt-order");
+      if (task.mode !== "initial" || task.attempt !== 1) return reject(pos, "attempt-order");
     } else {
-      if (latest.status === "verified") return reject(index, "task-already-complete");
-      if (latest.status === "cancelled") return reject(index, "task-cancelled");
-      if (latest.reason === "authority") return reject(index, "authority-blocked");
-      if (!failedStatuses.includes(latest.status)) return reject(index, "duplicate-work");
-      if (task.mode !== "repair" || task.attempt !== latest.attempt + 1) {
-        return reject(index, "attempt-order");
-      }
+      if (latest.status === "verified") return reject(pos, "task-already-complete");
+      if (latest.status === "cancelled") return reject(pos, "task-cancelled");
+      if (latest.reason === "authority") return reject(pos, "authority-blocked");
+      if (!isFailed(latest.status)) return reject(pos, "duplicate-work");
+      if (task.mode !== "repair" || task.attempt !== latest.attempt + 1) return reject(pos, "attempt-order");
+    }
+    if (history.some((a) => a.attempt === task.attempt)) return reject(pos, "duplicate-attempt");
+    if (task.attempt > 1 && history.filter((a) => isFailed(a.status)).length > state.objective.maxRepairs) {
+      return reject(pos, "repair-budget-exhausted");
     }
 
-    const previousAttempts = state.attempts.filter(
-      (attempt) =>
-        attempt.generation === task.generation &&
-        attempt.candidateId === task.candidateId,
-    );
-    if (previousAttempts.some((attempt) => attempt.attempt === task.attempt)) {
-      return reject(index, "duplicate-attempt");
-    }
-    if (
-      task.attempt > 1 &&
-      previousAttempts.filter((attempt) => failedStatuses.includes(attempt.status)).length >
-        state.objective.maxRepairs
-    ) return reject(index, "repair-budget-exhausted");
-
-    const streak = noProgressStreak(state.attempts, task);
+    const streak = noProgressStreak(history, task);
     if (streak.length >= 2) {
-      if (streak.some((attempt) => attempt.replan)) {
-        return reject(index, "plateau-replan-exhausted");
-      }
-      if (!task.replan || !task.diagnosis?.trim() || !task.approach?.trim()) {
-        return reject(index, "plateau-diagnosis-required");
-      }
-      if (task.approach === streak[0].approach) {
-        return reject(index, "plateau-approach-not-distinct");
-      }
+      if (streak.some((a) => a.replan)) return reject(pos, "plateau-replan-exhausted");
+      if (!task.replan || !task.diagnosis?.trim() || !task.approach?.trim()) return reject(pos, "plateau-diagnosis-required");
+      if (task.approach === streak[0].approach) return reject(pos, "plateau-approach-not-distinct");
     }
 
-    for (const dependencyId of task.dependsOn) {
-      const reason = dependencyReason(state, dependencyId);
-      if (reason) return reject(index, reason);
+    for (const dep of task.dependsOn) {
+      const reason = dependencyReason(index, state.subject, dep);
+      if (reason) return reject(pos, reason);
     }
-
-    for (let pathIndex = 0; pathIndex < task.writePaths.length; pathIndex += 1) {
-      const path = task.writePaths[pathIndex];
-      if (!isLiteralRepositoryPath(path)) return reject(index, "invalid-write-path");
-      if (!state.objective.authorizedWritePaths.includes(path)) {
-        return reject(index, "unauthorized-write-path");
-      }
-      if (task.writePaths.slice(0, pathIndex).some((other) => pathsOverlap(other, path))) {
-        return reject(index, "overlapping-write-paths");
-      }
+    for (let i = 0; i < task.writePaths.length; i += 1) {
+      const path = task.writePaths[i];
+      if (!isLiteralPath(path)) return reject(pos, "invalid-write-path");
+      if (!state.objective.authorizedWritePaths.includes(path)) return reject(pos, "unauthorized-write-path");
+      if (task.writePaths.slice(0, i).some((other) => pathsOverlap(other, path))) return reject(pos, "overlapping-write-paths");
     }
-    if (
-      task.writePaths.some((path) =>
-        unknownPriorWritePaths.some((priorPath) => pathsOverlap(priorPath, path)),
-      )
-    ) return reject(index, "overlapping-write-paths");
+    if (hasOverlap(task.writePaths, index.unknownPaths)) return reject(pos, "overlapping-write-paths");
   });
 
-  const eligible = candidates
-    .map((task, index) => ({ task, index }))
-    .filter(({ index }) => !reasons.has(index));
-  for (let left = 0; left < eligible.length; left += 1) {
-    for (let right = left + 1; right < eligible.length; right += 1) {
-      const leftTask = eligible[left].task;
-      const rightTask = eligible[right].task;
-      const overlap = leftTask.writePaths.some((leftPath) =>
-        rightTask.writePaths.some((rightPath) => pathsOverlap(leftPath, rightPath)),
-      );
-      if (overlap) {
-        reject(eligible[left].index, "overlapping-write-paths");
-        reject(eligible[right].index, "overlapping-write-paths");
+  const eligible = candidates.map((task, pos) => ({ task, pos })).filter(({ pos }) => !reasons.has(pos));
+  for (let i = 0; i < eligible.length; i += 1) {
+    for (let j = i + 1; j < eligible.length; j += 1) {
+      if (hasOverlap(eligible[i].task.writePaths, eligible[j].task.writePaths)) {
+        reject(eligible[i].pos, "overlapping-write-paths");
+        reject(eligible[j].pos, "overlapping-write-paths");
       }
     }
   }
 
-  candidates.forEach((task, index) => {
-    const reason = reasons.get(index);
-    if (reason) {
-      rejected.push({
-        candidateId: task.candidateId,
-        attemptId: attemptIdentity(task.generation, task.candidateId, task.attempt),
-        reason,
-      });
-    }
-  });
   return {
-    admitted: candidates.filter((_, index) => !reasons.has(index)),
-    rejected,
+    admitted: candidates.filter((_, pos) => !reasons.has(pos)),
+    rejected: candidates.flatMap((task, pos) => {
+      const reason = reasons.get(pos);
+      return reason ? [{ candidateId: task.candidateId, attemptId: attemptIdentity(task.generation, task.candidateId, task.attempt), reason }] : [];
+    }),
   };
 }
 
-function latestFailedAttempts(state: ConvergenceState): readonly AttemptReceipt[] {
-  const ids = new Set(
-    state.attempts
-      .filter((attempt) => attempt.generation === state.generation)
-      .map((attempt) => attempt.candidateId),
-  );
-  return [...ids]
-    .map((candidateId) => latestAttempt(state.attempts, state.generation, candidateId))
-    .filter(
-      (attempt): attempt is AttemptReceipt =>
-        !!attempt && failedStatuses.includes(attempt.status),
-    );
-}
-
-export function decideOutcome(
-  state: ConvergenceState,
-  admission?: AdmissionDecision,
-): ConvergenceOutcome {
+export function decideOutcome(state: ConvergenceState, admission?: AdmissionDecision): ConvergenceOutcome {
   const criteria = state.objective.criterionIds.map((id) => currentCriterion(state, id));
   const objectiveValid = isValidContext(state);
-  const unresolvedWriters = state.attempts.filter(
-    (attempt) =>
-      attempt.generation === state.generation &&
-      attempt.status === "unknown" &&
-      attempt.writePaths.length > 0,
-  );
-  const remainingObligations = [
-    ...new Set([
-      ...criteria.filter((item) => item.truth !== "true").map((item) => item.criterionId),
-      ...state.obligations.filter((item) => item.trim().length > 0),
-      ...unresolvedWriters.map(
-        (attempt) =>
-          "writer-cessation:" + attemptIdentity(attempt.generation, attempt.candidateId, attempt.attempt),
-      ),
-      ...(!objectiveValid ? ["objective-contract"] : []),
-    ]),
-  ];
-  const blockers = [...new Set((admission?.rejected ?? []).map((item) => item.reason))];
-  const active = state.attempts.some(
-    (attempt) =>
-      attempt.generation === state.generation && activeStatuses.includes(attempt.status),
-  );
-  const result = (
-    disposition: Disposition,
-    reason: OutcomeReason,
-  ): ConvergenceOutcome => ({
-    generation: state.generation,
-    subject: state.subject,
-    disposition,
-    reason,
-    criteria,
-    remainingObligations,
-    blockers,
-  });
+  const index = indexGenerationAttempts(state);
+  const latestFailed = [...index.byCandidate.keys()]
+    .map((id) => latestOf(index, id))
+    .filter((a): a is AttemptReceipt => !!a && isFailed(a.status));
+  const remainingObligations = [...new Set([
+    ...criteria.filter((c) => c.truth !== "true").map((c) => c.criterionId),
+    ...state.obligations.filter((o) => o.trim().length > 0),
+    ...index.unresolvedWriters.map((a) => "writer-cessation:" + attemptIdentity(a.generation, a.candidateId, a.attempt)),
+    ...(!objectiveValid ? ["objective-contract"] : []),
+  ])];
+  const blockers = [...new Set((admission?.rejected ?? []).map((r) => r.reason))];
+  const out = (disposition: Disposition, reason: OutcomeReason): ConvergenceOutcome =>
+    ({ generation: state.generation, subject: state.subject, disposition, reason, criteria, remainingObligations, blockers });
 
-  if (state.cancelled) return result("cancelled", "cancel-requested");
-  if (state.stopped) return result("stopped", "stop-requested");
-  if (
-    objectiveValid &&
-    criteria.every((item) => item.truth === "true") &&
-    remainingObligations.length === 0 &&
-    !active
-  ) return result("converged", "all-criteria-proven");
-  if (active || (admission?.admitted.length ?? 0) > 0) {
-    return result("in-progress", "work-in-flight");
+  if (state.cancelled) return out("cancelled", "cancel-requested");
+  if (state.stopped) return out("stopped", "stop-requested");
+  if (objectiveValid && criteria.every((c) => c.truth === "true") && remainingObligations.length === 0 && !index.anyActive) {
+    return out("converged", "all-criteria-proven");
   }
+  if (index.anyActive || (admission?.admitted.length ?? 0) > 0) return out("in-progress", "work-in-flight");
 
-  const authorityFailure =
-    criteria.some((item) => item.reason === "authority") ||
-    latestFailedAttempts(state).some((attempt) => attempt.reason === "authority") ||
-    blockers.includes("authority-blocked") ||
-    blockers.includes("unauthorized-write-path");
-  if (authorityFailure) return result("authority-blocked", "authority-missing");
-
-  const exhaustedReason = blockers.find((reason) =>
-    [
-      "wave-budget-exhausted",
-      "repair-budget-exhausted",
-      "plateau-replan-exhausted",
-    ].includes(reason),
-  );
-  if (state.lastAdmittedWave >= state.objective.maxWaves || exhaustedReason) {
-    const reason: OutcomeReason =
-      exhaustedReason === "repair-budget-exhausted"
-        ? "repair-budget-exhausted"
-        : exhaustedReason === "plateau-replan-exhausted"
-          ? "plateau-replan-exhausted"
-          : "wave-budget-exhausted";
-    return result("exhausted", reason);
+  if (criteria.some((c) => c.reason === "authority") || latestFailed.some((a) => a.reason === "authority") ||
+      blockers.includes("authority-blocked") || blockers.includes("unauthorized-write-path")) {
+    return out("authority-blocked", "authority-missing");
   }
-  if (
-    latestFailedAttempts(state).some((attempt) => attempt.attempt > state.objective.maxRepairs)
-  ) return result("exhausted", "repair-budget-exhausted");
-
-  const semanticFailure =
-    criteria.some((item) => item.reason === "semantic-failure") ||
-    latestFailedAttempts(state).some((attempt) => attempt.reason === "semantic-failure");
-  if (semanticFailure) return result("semantic-failure", "semantic-failure");
-
-  const infrastructureUnknown =
-    unresolvedWriters.length > 0 ||
-    criteria.some((item) => item.reason === "infrastructure" || item.reason === "conflicting-evidence") ||
-    latestFailedAttempts(state).some(
-      (attempt) =>
-        attempt.reason === "infrastructure" ||
-        attempt.reason === "unknown" ||
-        attempt.status === "unknown",
-    );
-  if (infrastructureUnknown) return result("infrastructure-unknown", "infrastructure-unknown");
-
-  if (remainingObligations.some((item) => state.obligations.includes(item))) {
-    return result("quiescent", "unresolved-obligations");
+  const exhausted = blockers.find((r) => r === "wave-budget-exhausted" || r === "repair-budget-exhausted" || r === "plateau-replan-exhausted");
+  if (state.lastAdmittedWave >= state.objective.maxWaves || exhausted) {
+    return out("exhausted", exhausted ?? "wave-budget-exhausted");
   }
-  return result(
-    "quiescent",
-    blockers.length ? "admission-blocked" : "missing-or-stale-proof",
-  );
+  if (latestFailed.some((a) => a.attempt > state.objective.maxRepairs)) return out("exhausted", "repair-budget-exhausted");
+  if (criteria.some((c) => c.reason === "semantic-failure") || latestFailed.some((a) => a.reason === "semantic-failure")) {
+    return out("semantic-failure", "semantic-failure");
+  }
+  if (index.unresolvedWriters.length > 0 || criteria.some((c) => c.reason === "infrastructure" || c.reason === "conflicting-evidence") ||
+      latestFailed.some((a) => a.reason === "infrastructure" || a.reason === "unknown" || a.status === "unknown")) {
+    return out("infrastructure-unknown", "infrastructure-unknown");
+  }
+  if (remainingObligations.some((o) => state.obligations.includes(o))) return out("quiescent", "unresolved-obligations");
+  return out("quiescent", blockers.length ? "admission-blocked" : "missing-or-stale-proof");
 }
