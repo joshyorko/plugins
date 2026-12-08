@@ -5,7 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
-import { digest, stageReview, type Review } from "../workflows/v2/candidate.ts";
+import { stageReview, type Review } from "../workflows/v2/candidate.ts";
+import { sha256 as digest } from "../workflows/v2/git.ts";
 
 const runId = "1".repeat(32);
 const cli = fileURLToPath(new URL("../workflows/v2/review.ts", import.meta.url));

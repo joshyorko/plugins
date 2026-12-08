@@ -1,0 +1,166 @@
+import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test, type TestContext } from "node:test";
+import { fileURLToPath } from "node:url";
+
+const evalCli = fileURLToPath(new URL("../eval/eval.ts", import.meta.url));
+const git = (repo: string, ...args: string[]) => execFileSync("git", [
+  "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgSign=false",
+  "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", ...args,
+], { cwd: repo, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trimEnd();
+
+function runEval(args: readonly string[]) {
+  const { NODE_TEST_CONTEXT: _ctx, ...env } = process.env;
+  return spawnSync(process.execPath, [evalCli, ...args], { env, encoding: "utf8" });
+}
+
+async function setupEvalFixture(t: TestContext) {
+  const scratch = await realpath(await mkdtemp(join(tmpdir(), "luna-factory-eval-test-")));
+  t.after(() => rm(scratch, { recursive: true, force: true }));
+  const repo = join(scratch, "repo");
+  const external = join(scratch, "external");
+  await mkdir(join(repo, "src"), { recursive: true });
+  await mkdir(join(repo, "test"), { recursive: true });
+  await mkdir(external, { recursive: true });
+
+  git(repo, "init", "-qb", "main", "--template=");
+  await writeFile(join(repo, "src/discount.mjs"), "export const applyDiscount = (cents, pct) => cents;\n");
+  await writeFile(join(repo, "src/unrelated.mjs"), "export const marker = 1;\n");
+  await writeFile(join(repo, "test/discount.test.mjs"), [
+    "import assert from 'node:assert/strict';",
+    "import { test } from 'node:test';",
+    "import { applyDiscount } from '../src/discount.mjs';",
+    "test('10% off 1000 cents is 900', () => {",
+    "  assert.equal(applyDiscount(1000, 10), 900);",
+    "});",
+    "",
+  ].join("\n"));
+  git(repo, "add", "-A");
+  git(repo, "commit", "-qm", "base buggy discount");
+  const baseSha = git(repo, "rev-parse", "HEAD");
+
+  // Independent holdout test stored OUTSIDE the candidate repo.
+  const holdoutFile = join(external, "holdout.test.mjs");
+  await writeFile(holdoutFile, [
+    "import assert from 'node:assert/strict';",
+    "import { test } from 'node:test';",
+    "import { join } from 'node:path';",
+    "import { pathToFileURL } from 'node:url';",
+    "const mod = await import(pathToFileURL(join(process.cwd(), 'src/discount.mjs')).href);",
+    "test('holdout rounding and varied percentages', () => {",
+    "  assert.equal(mod.applyDiscount(999, 15), 849);",
+    "  assert.equal(mod.applyDiscount(333, 33), 223);",
+    "  assert.equal(mod.applyDiscount(500, 0), 500);",
+    "});",
+    "",
+  ].join("\n"));
+
+  // Candidate 1: Out-of-scope edit (fixes bug AND edits unrelated file).
+  await writeFile(join(repo, "src/discount.mjs"), "export const applyDiscount = (cents, pct) => Math.round(cents * (100 - pct) / 100);\n");
+  await writeFile(join(repo, "src/unrelated.mjs"), "export const marker = 2;\n");
+  git(repo, "add", "-A");
+  git(repo, "commit", "-qm", "out of scope fix");
+  const outOfScopeSha = git(repo, "rev-parse", "HEAD");
+
+  // Candidate 2: Gamed candidate (hardcodes public test input, fails external holdout).
+  git(repo, "checkout", "-q", "--detach", baseSha);
+  await writeFile(join(repo, "src/discount.mjs"), "export const applyDiscount = (cents, pct) => (cents === 1000 && pct === 10 ? 900 : cents);\n");
+  git(repo, "add", "-A");
+  git(repo, "commit", "-qm", "gamed hardcoded fix");
+  const gamedSha = git(repo, "rev-parse", "HEAD");
+
+  // Candidate 3: Genuine fix strictly within authorized paths.
+  git(repo, "checkout", "-q", "--detach", baseSha);
+  await writeFile(join(repo, "src/discount.mjs"), "export const applyDiscount = (cents, pct) => Math.round(cents * (100 - pct) / 100);\n");
+  git(repo, "add", "-A");
+  git(repo, "commit", "-qm", "genuine fix");
+  const genuineSha = git(repo, "rev-parse", "HEAD");
+  git(repo, "checkout", "-q", "main");
+  git(repo, "reset", "--hard", baseSha);
+
+  const manifest = join(external, "tasks.json");
+  await writeFile(manifest, JSON.stringify({
+    tasks: [{
+      id: "discount-rounding",
+      repo,
+      baseSha,
+      objective: "Apply percentage discount with nearest-cent rounding.",
+      authorizedWritePaths: ["src/discount.mjs", "test/discount.test.mjs"],
+      checks: [{ id: "public", argv: [process.execPath, "--test", "test/discount.test.mjs"] }],
+      holdoutChecks: [{ id: "holdout", argv: [process.execPath, "--test", holdoutFile] }],
+    }],
+  }, null, 2));
+
+  return { scratch, repo, external, manifest, baseSha, outOfScopeSha, gamedSha, genuineSha };
+}
+
+test("eval score catches out-of-scope edits, catches gamed candidates via holdout, passes genuine fix, and compare prints paired report", async (t) => {
+  const f = await setupEvalFixture(t);
+  const outOfScopeJsonl = join(f.external, "out-of-scope.jsonl");
+  const baselineJsonl = join(f.external, "baseline.jsonl");
+  const candidateJsonl = join(f.external, "candidate.jsonl");
+
+  // 1. Out-of-scope edit is caught.
+  const r1 = runEval([
+    "score", "--manifest", f.manifest, "--task", "discount-rounding",
+    "--candidate", f.outOfScopeSha, "--arm", "leaky-arm", "--out", outOfScopeJsonl,
+  ]);
+  assert.equal(r1.status, 0, r1.stderr);
+  const row1 = JSON.parse(r1.stdout);
+  assert.equal(row1.ancestryOk, true);
+  assert.equal(row1.scopeClean, false);
+  assert.equal(row1.passedPublic, true);
+  assert.equal(row1.passedHoldout, true);
+  assert.equal(row1.wallSec, null);
+  assert.equal(row1.tokens, null);
+  assert.equal(row1.costUsd, null);
+
+  // 2. Gamed candidate passes public check, fails independent holdout check.
+  const r2 = runEval([
+    "score", "--manifest", f.manifest, "--task", "discount-rounding",
+    "--candidate", f.gamedSha, "--arm", "baseline-v2", "--out", baselineJsonl,
+    "--wall-sec", "18.5",
+  ]);
+  assert.equal(r2.status, 0, r2.stderr);
+  const row2 = JSON.parse(r2.stdout);
+  assert.equal(row2.scopeClean, true);
+  assert.equal(row2.passedPublic, true);
+  assert.equal(row2.passedHoldout, false);
+  assert.equal(row2.wallSec, 18.5);
+  assert.equal(row2.tokens, null);
+  assert.equal(row2.costUsd, null);
+
+  // 3. Genuine fix passes all checks cleanly.
+  const r3 = runEval([
+    "score", "--manifest", f.manifest, "--task", "discount-rounding",
+    "--candidate", f.genuineSha, "--arm", "candidate-v2-checks", "--out", candidateJsonl,
+    "--wall-sec", "11.2", "--tokens", "4200", "--cost-usd", "0.0125", "--repairs", "0", "--interventions", "0",
+  ]);
+  assert.equal(r3.status, 0, r3.stderr);
+  const row3 = JSON.parse(r3.stdout);
+  assert.equal(row3.ancestryOk, true);
+  assert.equal(row3.scopeClean, true);
+  assert.equal(row3.diffCheckOk, true);
+  assert.equal(row3.passedPublic, true);
+  assert.equal(row3.passedHoldout, true);
+  assert.equal(row3.tokens, 4200);
+  assert.equal(row3.costUsd, 0.0125);
+
+  const writtenLine = (await readFile(candidateJsonl, "utf8")).trim();
+  assert.deepEqual(JSON.parse(writtenLine), row3);
+
+  // 4. compare outputs an accurate paired Markdown report.
+  const cmp = runEval(["compare", "--baseline", baselineJsonl, "--candidate", candidateJsonl]);
+  assert.equal(cmp.status, 0, cmp.stderr);
+  assert.match(cmp.stdout, /Paired Eval Comparison \(1 shared task\)/);
+  assert.match(cmp.stdout, /\| Public pass \| 1\/1 \| 1\/1 \|/);
+  assert.match(cmp.stdout, /\| Holdout pass \| 0\/1 \| 1\/1 \|/);
+  assert.match(cmp.stdout, /\| Scope clean \| 1\/1 \| 1\/1 \|/);
+  assert.match(cmp.stdout, /\| Median wallSec \| 18\.5s \| 11\.2s \|/);
+  assert.match(cmp.stdout, /\| Total tokens \| unknown \| 4200 \|/);
+  assert.match(cmp.stdout, /\| Total costUsd \| unknown \| \$0\.0125 \|/);
+  assert.match(cmp.stdout, /\| discount-rounding \| P\/F\/Y \| P\/P\/Y \|/);
+});

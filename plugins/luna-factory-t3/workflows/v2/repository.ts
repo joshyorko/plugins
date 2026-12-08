@@ -1,7 +1,16 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { freezeSource, git, line, literalCandidatePath, objectId, pinCandidateProgress, requireCondition, type CandidateCheck } from "./candidate.ts";
+import { pinCandidateProgress, type CandidateCheck } from "./candidate.ts";
+import {
+  digestPattern,
+  freezeSource,
+  gitBuffer,
+  gitLine,
+  isLiteralPath,
+  objectId,
+  requireCondition,
+} from "./git.ts";
 import { executeProofs, type PredicateSpec } from "./proof.ts";
 
 const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
@@ -15,12 +24,17 @@ export interface Batch {
   dependsOn: readonly string[];
 }
 
-export function planBatches(paths: readonly string[], batches?: readonly Batch[]): readonly Batch[] {
-  requireCondition(paths.length > 0 && paths.length <= MAX_PATHS && paths.every(literalCandidatePath),
+function validateAuthorizedPaths(paths: readonly string[]): Set<string> {
+  requireCondition(paths.length > 0 && paths.length <= MAX_PATHS && paths.every(isLiteralPath),
     "Authorize between 1 and 128 literal paths for a candidate.");
   const allowed = new Set(paths);
-  requireCondition(allowed.size === paths.length && paths.every(path =>
-    !paths.some(other => other.startsWith(path + "/"))), "Authorized paths cannot overlap.");
+  requireCondition(allowed.size === paths.length && paths.every((path) =>
+    !paths.some((other) => other.startsWith(path + "/"))), "Authorized paths cannot overlap.");
+  return allowed;
+}
+
+export function planBatches(paths: readonly string[], batches?: readonly Batch[]): readonly Batch[] {
+  const allowed = validateAuthorizedPaths(paths);
   const plan = batches ?? [{ id: "candidate", paths, dependsOn: [] }];
   requireCondition(plan.length > 0 && plan.length <= MAX_BATCHES, "Use between one and eight ordered batches.");
   const ids = new Set<string>();
@@ -28,7 +42,7 @@ export function planBatches(paths: readonly string[], batches?: readonly Batch[]
   for (const batch of plan) {
     requireCondition(batchId.test(batch.id) && !ids.has(batch.id), "Use unique batch IDs.");
     requireCondition(batch.dependsOn.length <= MAX_BATCHES && new Set(batch.dependsOn).size === batch.dependsOn.length &&
-      batch.dependsOn.every(id => ids.has(id)), "Batch dependencies must refer to unique earlier batches.");
+      batch.dependsOn.every((id) => ids.has(id)), "Batch dependencies must refer to unique earlier batches.");
     requireCondition(batch.paths.length > 0 && batch.paths.length <= MAX_PATHS, "Every batch needs authorized paths.");
     for (const path of batch.paths) {
       requireCondition(allowed.has(path) && !assigned.has(path), "Every batch path must be authorized and assigned once.");
@@ -49,10 +63,10 @@ interface RepositoryInput {
 }
 
 export async function freezeRepository(input: RepositoryInput) {
-  requireCondition(objectId.test(input.base) && /^[0-9a-f]{64}$/.test(input.authority) &&
+  requireCondition(objectId.test(input.base) && digestPattern.test(input.authority) &&
     Number.isSafeInteger(input.generation) && input.generation > 0, "Invalid candidate authority.");
-  planBatches(input.paths);
-  return { ...input, sourceRef: await freezeSource(input.project, input.base) };
+  validateAuthorizedPaths(input.paths);
+  return { ...input, sourceRef: await freezeSource(input.project, input.base, { requireBranch: true }) };
 }
 
 interface Change {
@@ -62,7 +76,7 @@ interface Change {
 }
 
 async function changes(repo: string, base: string, commit: string, paths: readonly string[]): Promise<Change[]> {
-  const output = await git(repo, ["diff-tree", "--raw", "-r", "-z", "--no-commit-id", "--no-abbrev",
+  const output = await gitBuffer(repo, ["diff-tree", "--raw", "-r", "-z", "--no-commit-id", "--no-abbrev",
     "--no-renames", "--no-ext-diff", "--no-textconv", base, commit]);
   const fields = decoder.decode(output).split("\0");
   requireCondition(fields.pop() === "" && fields.length > 0 && fields.length % 2 === 0, "Expected a nonempty Git change.");
@@ -84,13 +98,13 @@ async function rebuild(input: RepositoryInput, base: string, proposed: string, p
   const directory = await mkdtemp(join(tmpdir(), "luna-factory-index-"));
   try {
     const index = join(directory, "index");
-    await line(project, ["read-tree", base], undefined, index);
+    await gitLine(project, ["read-tree", base], { index });
     const entries = edits.map(({ mode, blob, path }) => `${mode} ${blob}\t${path}\0`).join("");
-    await line(project, ["update-index", "-z", "--index-info"], entries, index);
-    const tree = await line(project, ["write-tree"], undefined, index);
-    requireCondition(tree === await line(project, ["rev-parse", "--verify", proposed + "^{tree}"]),
+    await gitLine(project, ["update-index", "-z", "--index-info"], { input: entries, index });
+    const tree = await gitLine(project, ["write-tree"], { index });
+    requireCondition(tree === await gitLine(project, ["rev-parse", "--verify", proposed + "^{tree}"]),
       "Receiver tree did not match the proposed tree.");
-    const commit = await line(project, ["commit-tree", tree, "-p", base, "-m", `Luna Factory candidate ${authority}`]);
+    const commit = await gitLine(project, ["commit-tree", tree, "-p", base, "-m", `Luna Factory candidate ${authority}`]);
     return { commit, tree, paths: edits.map(({ path }) => path).sort() };
   } finally {
     await rm(directory, { recursive: true, force: true });
@@ -101,10 +115,10 @@ export async function receiveBatch(
   input: RepositoryInput, base: string, proposed: string, paths: readonly string[], runId: string, checkpoint: string,
 ) {
   requireCondition(objectId.test(base) && objectId.test(proposed) &&
-    await line(input.project, ["cat-file", "-t", proposed]) === "commit", "Expected an exact proposed commit.");
-  requireCondition(await line(input.project, ["rev-list", "--parents", "-n1", proposed]) === `${proposed} ${base}`,
+    await gitLine(input.project, ["cat-file", "-t", proposed]) === "commit", "Expected an exact proposed commit.");
+  requireCondition(await gitLine(input.project, ["rev-list", "--parents", "-n1", proposed]) === `${proposed} ${base}`,
     "Proposed commit must have the exact pinned batch base as its sole parent.");
-  requireCondition(paths.every(path => input.paths.includes(path)), "Batch exceeds frozen authority.");
+  requireCondition(paths.every((path) => input.paths.includes(path)), "Batch exceeds frozen authority.");
   const { commit } = await rebuild(input, base, proposed, paths);
   await pinCandidateProgress(input.project, runId, checkpoint, commit);
   return commit;
@@ -112,8 +126,7 @@ export async function receiveBatch(
 
 export async function finishRepository(
   input: RepositoryInput, tip: string, predicates: readonly PredicateSpec[], runId: string, checkpoint: string,
-):
-  Promise<Exclude<CandidateCheck, { status: "pass" }> | (Extract<CandidateCheck, { status: "pass" }> & { paths: string[] })> {
+): Promise<Exclude<CandidateCheck, { status: "pass" }> | (Extract<CandidateCheck, { status: "pass" }> & { paths: string[] })> {
   const { project, base, generation, authority } = input;
   requireCondition(objectId.test(tip), "Expected an exact receiver commit.");
   const subject = await rebuild(input, base, tip, input.paths);
@@ -121,11 +134,13 @@ export async function finishRepository(
   const layout: PredicateSpec = { id: "candidate-whitespace", criterion: "A9", kind: "git.diff-check", baseCommit: base };
   const proofs = [
     ...await executeProofs(project, contract, subject.commit, [layout]),
-    ...await executeProofs(project, contract, subject.commit, predicates),
+    ...(predicates.length ? await executeProofs(project, contract, subject.commit, predicates) : []),
   ];
-  const failure = proofs.find(proof => proof.status === "unknown") ?? proofs.find(proof => proof.status === "false");
-  if (failure) return { status: failure.status === "unknown" ? "unknown" : "false",
-    reason: `${failure.criterion}: ${failure.reason ?? failure.status}` };
+  const failure = proofs.find((proof) => proof.status === "unknown") ?? proofs.find((proof) => proof.status === "false");
+  if (failure) return {
+    status: failure.status === "unknown" ? "unknown" : "false",
+    reason: `${failure.criterion}: ${failure.reason ?? failure.status}`,
+  };
   await pinCandidateProgress(project, runId, checkpoint, subject.commit);
-  return { status: "pass", ...subject, proofs: proofs.map(proof => proof.bindingSha256) };
+  return { status: "pass", ...subject, proofs: proofs.map((proof) => proof.bindingSha256) };
 }

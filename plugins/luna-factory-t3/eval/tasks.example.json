@@ -1,0 +1,26 @@
+{
+  "tasks": [
+    {
+      "id": "fix-discount-rounding",
+      "repo": "/abs/path/to/local/trusted-repo",
+      "baseSha": "0000000000000000000000000000000000000000",
+      "objective": "Fix percentage discount rounding in src/pricing.mjs so fractional cents round to nearest integer cent.",
+      "authorizedWritePaths": [
+        "src/pricing.mjs",
+        "test/pricing.test.mjs"
+      ],
+      "checks": [
+        {
+          "id": "unit-tests",
+          "argv": ["node", "--test", "test/pricing.test.mjs"]
+        }
+      ],
+      "holdoutChecks": [
+        {
+          "id": "holdout-tests",
+          "argv": ["node", "--test", "/abs/path/outside/repo/holdout-pricing.test.mjs"]
+        }
+      ]
+    }
+  ]
+}
