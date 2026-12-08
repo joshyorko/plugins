@@ -16,12 +16,6 @@ export type CheckOutcome = Readonly<{
 export type ApprovedChecksResult = Readonly<{
   status: "pass" | "false" | "unknown"; checks: readonly CheckOutcome[]; bindingSha256: string; reason?: string;
 }>;
-export type CriterionJudgment = Readonly<{ id: string; subject: string; result: "pass" | "fail" | "unproved"; evidence?: string }>;
-export type CriteriaSummary = Readonly<{
-  disposition: "converged" | "semantic-failure" | "infrastructure-unknown" | "quiescent";
-  criteria: readonly { readonly id: string; readonly truth: "true" | "false" | "unknown"; readonly reason?: string }[];
-  remainingObligations: readonly string[];
-}>;
 
 export function validChecks(checks: readonly ApprovedCheck[] | undefined): checks is readonly ApprovedCheck[] {
   return checks !== undefined && checks.length >= 1 && checks.length <= 8 &&
@@ -29,32 +23,6 @@ export function validChecks(checks: readonly ApprovedCheck[] | undefined): check
     checks.every(({ id, argv }) => idPattern.test(id) && argv.length >= 1 && argv.length <= 32 &&
       argv[0].trim() !== "" && argv.every((arg) => arg.length <= 1024 && arg.isWellFormed() && !arg.includes("\0"))) &&
     Buffer.byteLength(JSON.stringify(checks)) <= 16 * 1024;
-}
-
-export function summarizeCriteria(
-  criterionIds: readonly string[], subject: string, judgments: readonly CriterionJudgment[], openObligations: readonly string[] = [],
-): CriteriaSummary {
-  const validSubject = objectId.test(subject);
-  const validContract = validSubject && criterionIds.length > 0 &&
-    criterionIds.every((id) => id.trim().length > 0) && new Set(criterionIds).size === criterionIds.length;
-  const criteria = criterionIds.map((id) => {
-    if (!validSubject) return { id, truth: "unknown" as const, reason: "stale-subject" };
-    const matching = judgments.filter((item) => item.id === id && item.subject === subject);
-    if (matching.length > 1) return { id, truth: "unknown" as const, reason: "conflicting-evidence" };
-    const hit = matching[0];
-    if (!hit) return { id, truth: "unknown" as const, reason: judgments.some((item) => item.id === id) ? "stale-subject" : "missing-proof" };
-    if (hit.result === "pass") return hit.evidence?.trim() ? { id, truth: "true" as const } : { id, truth: "unknown" as const, reason: "missing-proof" };
-    return hit.result === "fail" ? { id, truth: "false" as const, reason: "semantic-failure" } : { id, truth: "unknown" as const, reason: "missing-proof" };
-  });
-  const remainingObligations = [...new Set([
-    ...criteria.filter((item) => item.truth !== "true").map((item) => item.id),
-    ...openObligations.filter((item) => item.trim().length > 0),
-    ...(!validContract ? ["objective-contract"] : []),
-  ])];
-  const disposition = validContract && criteria.every((item) => item.truth === "true") && remainingObligations.length === 0 ? "converged"
-    : criteria.some((item) => item.reason === "semantic-failure") ? "semantic-failure"
-      : criteria.some((item) => item.reason === "conflicting-evidence") ? "infrastructure-unknown" : "quiescent";
-  return { disposition, criteria, remainingObligations };
 }
 
 function cleanCheckEnvironment(): NodeJS.ProcessEnv {

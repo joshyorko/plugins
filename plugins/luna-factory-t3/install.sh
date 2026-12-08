@@ -21,6 +21,7 @@ $revision:$package/workflows/luna-factory-v2.ts
 $revision:$package/workflows/v2/git.ts
 $revision:$package/workflows/v2/proof.ts
 $revision:$package/workflows/v2/checks.ts
+$revision:$package/workflows/v2/convergence.ts
 $revision:$package/workflows/v2/candidate.ts
 $revision:$package/workflows/v2/review.ts
 $revision:$package/workflows/v2/repository.ts
@@ -44,7 +45,7 @@ install_blob() {
 install_blob "$canonical/SKILL.md" "$policy/SKILL.md"
 install_blob "$canonical/references/routing-and-evidence.md" "$policy/references/routing-and-evidence.md"
 install_blob "$package/workflows/luna-factory.ts" "$workflows/luna-factory.ts"
-for helper in git proof checks candidate review repository; do
+for helper in git proof checks convergence candidate review repository; do
   install_blob "$package/workflows/v2/$helper.ts" "$workflows/v2/$helper.ts"
 done
 install_blob "$package/workflows/luna-factory-v2.ts" "$workflows/luna-factory-v2.ts"

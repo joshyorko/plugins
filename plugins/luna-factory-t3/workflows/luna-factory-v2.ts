@@ -1,6 +1,15 @@
 import { isAbsolute } from "node:path";
 import { stageReview } from "./v2/candidate.ts";
-import { runApprovedChecks, summarizeCriteria, validChecks } from "./v2/checks.ts";
+import { runApprovedChecks, validChecks } from "./v2/checks.ts";
+import {
+  decideAdmission,
+  decideOutcome,
+  type AttemptReceipt,
+  type CandidateTask,
+  type ConvergenceState,
+  type CriterionEvidence,
+  type FrozenObjective,
+} from "./v2/convergence.ts";
 import { digestPattern, freezeSource, idPattern, isLiteralPath, objectId, sha256, stableJson } from "./v2/git.ts";
 import {
   assessProof,
@@ -481,23 +490,43 @@ Complete criterion/predicate bindings and trusted per-criterion execution proofs
 This semantic judgment is separate from the fixed execution proof and cannot authorize candidate writes or retention.`,
   });
 
-  const judgments = semantic.value.criteria.map((item) => {
-    const proofIndex = frozen.input.predicates.findIndex((proof) => proof.criterion === item.id);
-    const proof = reportProof.value.proofs[proofIndex];
-    const proofPassed = reportReobserved.outcome === "done" && reportReobserved.value.state === "pass" && proof?.status === "pass";
-    return {
-      id: item.id,
-      subject: semantic.value.subject,
-      result: item.result === "pass" && !proofPassed ? "unproved" as const : item.result,
-      evidence: item.evidence,
-    };
-  });
-  const outcome = summarizeCriteria(
-    frozen.input.acceptance.map(({ id }) => id),
-    frozen.input.base,
-    judgments,
-    [...semantic.value.openObligations, ...(semantic.value.subject === frozen.input.base ? [] : ["semantic-review-subject-mismatch"])],
-  );
+  const reportSubjectMatches = semantic.value.subject === frozen.input.base;
+  const reportState: ConvergenceState = {
+    objective: {
+      id: frozen.logicalKeyDigest,
+      generation: frozen.input.generation,
+      criterionIds: frozen.input.acceptance.map(({ id }) => id),
+      authorizedWritePaths: frozen.input.authorizedWritePaths,
+      maxWaves: 1,
+      maxRepairs: 0,
+    },
+    generation: frozen.input.generation,
+    subject: frozen.input.base,
+    evidence: semantic.value.criteria.map((item): CriterionEvidence => {
+      const proofIndex = frozen.input.predicates.findIndex((proof) => proof.criterion === item.id);
+      const proof = reportProof.value.proofs[proofIndex];
+      const proofPassed = reportReobserved.outcome === "done" && reportReobserved.value.state === "pass" && proof?.status === "pass";
+      if (reportSubjectMatches && item.result === "fail") {
+        return { criterionId: item.id, generation: frozen.input.generation, subject: frozen.input.base, truth: "false", reason: "semantic-failure" };
+      }
+      if (reportSubjectMatches && proofPassed && item.result === "pass" && item.evidence.trim()) {
+        return {
+          criterionId: item.id, generation: frozen.input.generation, subject: frozen.input.base,
+          truth: "true", proof: proof.bindingSha256 + ":" + item.evidence,
+        };
+      }
+      return {
+        criterionId: item.id, generation: frozen.input.generation, subject: frozen.input.base,
+        truth: "unknown", reason: reportSubjectMatches ? "missing-proof" : "stale-subject",
+      };
+    }),
+    attempts: [],
+    obligations: [...semantic.value.openObligations, ...(reportSubjectMatches ? [] : ["semantic-review-subject-mismatch"])],
+    lastAdmittedWave: 0,
+    stopped: false,
+    cancelled: false,
+  };
+  const outcome = decideOutcome(reportState);
   return {
     result: outcome.disposition === "converged" ? "ready" : "blocked",
     summary: semantic.value.summary,
@@ -632,28 +661,53 @@ const agentModel = (hop: RouteHop) => ({
   ...(hop.effort ? { options: [{ id: "reasoningEffort", value: hop.effort }] } : {}),
 });
 
-function assessSemanticReview(
+const hopLabel = (hop: RouteHop, tag: string) => `${hop.instanceId}/${hop.model}/${hop.effort ?? "default"}:${tag}`;
+
+function nextCandidateTask(
+  state: ConvergenceState,
+  criterionId: string,
+  writePaths: readonly string[],
+  wave: number,
+  approach: string,
+): CandidateTask {
+  const candidateId = `candidate-${criterionId}`;
+  const prior = state.attempts.filter((a) => a.generation === state.generation && a.candidateId === candidateId);
+  const maxAttempt = prior.reduce((max, item) => Math.max(max, item.attempt), 0);
+  return {
+    candidateId,
+    logicalKey: `${state.objective.id}:${criterionId}`,
+    criterionId,
+    generation: state.generation,
+    subject: state.subject,
+    wave,
+    attempt: maxAttempt + 1,
+    mode: maxAttempt === 0 ? "initial" : "repair",
+    dependsOn: [],
+    necessary: true,
+    writePaths,
+    approach,
+  };
+}
+
+function buildSemanticEvidence(
   value: typeof publicInput.Type,
   subject: string,
-  checksBinding: string,
   result: typeof semanticCandidateReview.Type,
-) {
+): CriterionEvidence[] | null {
   if (result.head !== subject || result.criteria.length !== value.acceptance.length ||
       result.criteria.some(({ id, evidence }, i) => id !== value.acceptance[i].id || !evidence.trim() || evidence.length > 1000)) {
-    return { status: "unknown" as const, reason: "Semantic review did not return complete evidence for the exact candidate." };
+    return null;
   }
-  const summary = summarizeCriteria(
-    value.acceptance.map(({ id }) => id),
+  return result.criteria.map(({ id, status, evidence }): CriterionEvidence => ({
+    criterionId: id,
+    generation: value.generation,
     subject,
-    result.criteria.map(({ id, status, evidence }) => ({ id, subject: result.head, result: status, evidence })),
-  );
-  if (summary.disposition === "converged") {
-    return { status: "pass" as const, binding: sha256(stableJson({ checks: checksBinding, semantic: result })) };
-  }
-  if (summary.disposition === "semantic-failure") {
-    return { status: "false" as const, reason: JSON.stringify(result.criteria.filter((c) => c.status === "fail")) };
-  }
-  return { status: "unknown" as const, reason: "One or more acceptance criteria remain unproved." };
+    ...(status === "pass"
+      ? { truth: "true", proof: sha256(evidence) }
+      : status === "fail"
+        ? { truth: "false", reason: "semantic-failure" }
+        : { truth: "unknown", reason: "missing-proof" }),
+  }));
 }
 
 workflow("luna-factory", {
@@ -747,31 +801,106 @@ Earlier accepted batches are in this checkout. Complete the part of the objectiv
     tip = received.value;
   }
 
+  const objective: FrozenObjective = {
+    id: value.logicalKey,
+    generation: value.generation,
+    criterionIds: value.acceptance.map(({ id }) => id),
+    authorizedWritePaths: value.authorizedWritePaths,
+    maxWaves: hops.length,
+    maxRepairs: hops.length - 1,
+  };
+  let attempts: AttemptReceipt[] = [];
+  let activeTask: CandidateTask = {
+    candidateId: `candidate-${objective.criterionIds[0]}`,
+    logicalKey: `${objective.id}:${objective.criterionIds[0]}`,
+    criterionId: objective.criterionIds[0],
+    generation: value.generation,
+    subject: value.base,
+    wave: 1,
+    attempt: 1,
+    mode: "initial",
+    dependsOn: [],
+    necessary: true,
+    writePaths: value.authorizedWritePaths,
+    approach: hopLabel(hops[0], "initial"),
+  };
   let previousTree: string | null = null;
   let previousFailureDigest: string | null = null;
+
   for (let attempt = 1; attempt <= hops.length; attempt += 1) {
     const hop = hops[attempt - 1];
     const candidateTip = tip;
     const checked = yield* step.try("verify-repository-" + attempt, { returns: checkedCandidate },
       fromPromise(() => finishRepository(frozen.value, candidateTip, predicates, run.id, "verify-" + attempt)));
     if (checked.outcome === "failed") return blocked(checked.reason);
-    if (checked.value.status === "unknown") return blocked(checked.value.reason);
+
+    const recordAttempt = (
+      subject: string,
+      status: AttemptReceipt["status"],
+      progress: boolean,
+      reason?: AttemptReceipt["reason"],
+    ): AttemptReceipt => ({
+      candidateId: activeTask.candidateId,
+      logicalKey: activeTask.logicalKey,
+      criterionId: activeTask.criterionId,
+      generation: value.generation,
+      subject,
+      wave: attempt,
+      attempt: activeTask.attempt,
+      status,
+      progress,
+      ...(reason ? { reason } : {}),
+      approach: activeTask.approach,
+      writePaths: value.authorizedWritePaths,
+    });
+
+    if (checked.value.status === "unknown") {
+      const unknownState: ConvergenceState = {
+        objective, generation: value.generation, subject: candidateTip, evidence: [],
+        attempts: [...attempts, recordAttempt(candidateTip, "unknown", false, "infrastructure")],
+        obligations: [], lastAdmittedWave: attempt, stopped: false, cancelled: false,
+      };
+      const unknownOutcome = decideOutcome(unknownState);
+      return blocked(`Candidate ${unknownOutcome.disposition}: ${checked.value.reason}`);
+    }
 
     let failure = "";
+    let failingCriterion = objective.criterionIds[0];
+    let subject = candidateTip;
+    let evidence: CriterionEvidence[] = [];
     const currentTree = checked.value.status === "pass" ? checked.value.tree : null;
+
     if (checked.value.status === "false") {
       failure = checked.value.reason;
+      evidence = objective.criterionIds.map((id): CriterionEvidence => ({
+        criterionId: id, generation: value.generation, subject: candidateTip, truth: "false", reason: "semantic-failure",
+      }));
     } else {
       const exact = checked.value;
+      subject = exact.commit;
       const ran = yield* step.try("run-approved-checks-" + attempt, { returns: approvedChecksSchema },
         fromPromise(() => runApprovedChecks(value.project, exact.commit, value.checks!)));
       if (ran.outcome === "failed") return blocked(ran.reason);
-      if (ran.value.status === "unknown") return blocked(ran.value.reason ?? "Approved checks returned unknown.");
+      if (ran.value.status === "unknown") {
+        const unknownState: ConvergenceState = {
+          objective, generation: value.generation, subject: exact.commit, evidence: [],
+          attempts: [...attempts, recordAttempt(exact.commit, "unknown", false, "infrastructure")],
+          obligations: [], lastAdmittedWave: attempt, stopped: false, cancelled: false,
+        };
+        const unknownOutcome = decideOutcome(unknownState);
+        return blocked(`Candidate ${unknownOutcome.disposition}: ${ran.value.reason ?? "Approved checks returned unknown."}`);
+      }
       if (ran.value.status === "false") {
         failure = ran.value.reason ?? "Approved checks failed.";
+        evidence = objective.criterionIds.map((id): CriterionEvidence => ({
+          criterionId: id, generation: value.generation, subject: exact.commit, truth: "false", reason: "semantic-failure",
+        }));
       } else {
         let verificationBinding: string | null = null;
         if (value.skipSemanticReview === true) {
+          evidence = objective.criterionIds.map((id): CriterionEvidence => ({
+            criterionId: id, generation: value.generation, subject: exact.commit, truth: "true", proof: ran.value.bindingSha256,
+          }));
           verificationBinding = ran.value.bindingSha256;
         } else {
           const checkSummary = ran.value.checks.map(({ id, exitCode, status, stdoutSha256, stderrSha256 }) => ({
@@ -789,12 +918,19 @@ Acceptance: ${JSON.stringify(value.acceptance)}
 ${managedAuthority}`,
           });
           if (reviewed.outcome === "failed") return blocked(reviewed.reason);
-          const assessed = assessSemanticReview(value, exact.commit, ran.value.bindingSha256, reviewed.value);
-          if (assessed.status === "unknown") return blocked(assessed.reason);
-          if (assessed.status === "pass") verificationBinding = assessed.binding;
-          else failure = assessed.reason;
+          const built = buildSemanticEvidence(value, exact.commit, reviewed.value);
+          if (!built) return blocked("Semantic review did not return complete evidence for the exact candidate.");
+          evidence = built;
+          verificationBinding = sha256(stableJson({ checks: ran.value.bindingSha256, semantic: reviewed.value }));
         }
-        if (verificationBinding !== null) {
+
+        const evalState: ConvergenceState = {
+          objective, generation: value.generation, subject: exact.commit, evidence,
+          attempts: [...attempts, recordAttempt(exact.commit, "verified", true)],
+          obligations: [], lastAdmittedWave: attempt, stopped: false, cancelled: false,
+        };
+        const evalOutcome = decideOutcome(evalState);
+        if (evalOutcome.disposition === "converged" && verificationBinding !== null) {
           const binding = verificationBinding;
           const staged = yield* step.try("stage-repository-review", { returns: stagedReview }, fromPromise(async () => {
             if (await freezeSource(value.project, value.base, { requireBranch: true }) !== frozen.value.sourceRef) {
@@ -804,18 +940,44 @@ ${managedAuthority}`,
           }));
           return staged.outcome === "done" ? { result: "review" as const, review: staged.value } : blocked(staged.reason);
         }
+        const firstFailed = evidence.find((item) => item.truth === "false");
+        if (!firstFailed) {
+          return blocked(`One or more acceptance criteria remain unproved (${evalOutcome.disposition}: ${evalOutcome.remainingObligations.join(", ")}).`);
+        }
+        failingCriterion = firstFailed.criterionId;
+        failure = JSON.stringify(evidence.filter((item) => item.truth === "false").map(({ criterionId }) => criterionId));
       }
     }
 
     const failureDigest = sha256(failure);
-    if (attempt > 1 && ((currentTree !== null && currentTree === previousTree) || failureDigest === previousFailureDigest)) {
+    const progressed = attempt === 1 || ((currentTree === null || currentTree !== previousTree) && failureDigest !== previousFailureDigest);
+    const switchedCriterion = failingCriterion !== activeTask.criterionId &&
+      evidence.some((item) => item.criterionId === activeTask.criterionId && item.truth === "true");
+    attempts = [
+      ...attempts,
+      recordAttempt(subject, switchedCriterion ? "verified" : "failed", progressed, switchedCriterion ? undefined : "semantic-failure"),
+    ];
+    if (attempt > 1 && !progressed) {
       return blocked("Repair repeated the exact same candidate tree or failure: " + failure);
     }
     previousTree = currentTree;
     previousFailureDigest = failureDigest;
-    if (attempt === hops.length) return blocked(`Candidate failed after ${attempt - 1} repair(s): ${failure}`);
 
+    const state: ConvergenceState = {
+      objective, generation: value.generation, subject, evidence, attempts,
+      obligations: [], lastAdmittedWave: attempt, stopped: false, cancelled: false,
+    };
     const repairHop = hops[attempt];
+    const proposedNext = repairHop
+      ? nextCandidateTask(state, failingCriterion, value.authorizedWritePaths, attempt + 1, hopLabel(repairHop, `repair-${attempt}`))
+      : undefined;
+    const admission = proposedNext ? decideAdmission(state, [proposedNext]) : undefined;
+    const outcome = decideOutcome(state, admission);
+    if (!repairHop || !admission || admission.admitted.length === 0) {
+      return blocked(`Candidate ${outcome.disposition} (${outcome.reason}) after ${attempt - 1} repair(s): ${failure}`);
+    }
+    activeTask = admission.admitted[0];
+
     const repairStep = attempt === 1 ? "repair-repository" : "repair-repository-" + attempt;
     const receiveStep = attempt === 1 ? "receive-repair" : "receive-repair-" + attempt;
     const checkpoint = attempt === 1 ? "repair" : "repair-" + attempt;

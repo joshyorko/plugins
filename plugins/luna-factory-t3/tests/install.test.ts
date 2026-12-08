@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { access, mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
@@ -26,6 +26,7 @@ test("installs the selected commit's V1 and named V2 reports plus canonical V2 a
       "v2/git.ts": "plugins/luna-factory-t3/workflows/v2/git.ts",
       "v2/proof.ts": "plugins/luna-factory-t3/workflows/v2/proof.ts",
       "v2/checks.ts": "plugins/luna-factory-t3/workflows/v2/checks.ts",
+      "v2/convergence.ts": "plugins/luna-factory-t3/workflows/v2/convergence.ts",
       "v2/candidate.ts": "plugins/luna-factory-t3/workflows/v2/candidate.ts",
       "v2/review.ts": "plugins/luna-factory-t3/workflows/v2/review.ts",
       "v2/repository.ts": "plugins/luna-factory-t3/workflows/v2/repository.ts",
@@ -33,7 +34,6 @@ test("installs the selected commit's V1 and named V2 reports plus canonical V2 a
     for (const [destination, source] of Object.entries(installedAssets)) {
       assert.equal(await readFile(join(workflows, destination), "utf8"), execFileSync("git", ["show", `${revision}:${source}`], { cwd: repo, encoding: "utf8" }));
     }
-    await assert.rejects(access(join(workflows, "v2/convergence.ts")));
 
     assert.equal(await readFile(join(skill, "SKILL.md"), "utf8"), execFileSync("git", ["show", `${revision}:plugins/luna-factory-t3/skills/luna-factory-t3/SKILL.md`], { cwd: repo, encoding: "utf8" }));
     assert.equal(await readFile(join(policy, "SKILL.md"), "utf8"), execFileSync("git", ["show", `${revision}:plugins/luna-factory/skills/luna-factory/SKILL.md`], { cwd: repo, encoding: "utf8" }));
