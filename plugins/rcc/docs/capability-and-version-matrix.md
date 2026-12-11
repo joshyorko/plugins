@@ -59,6 +59,17 @@ Before executing `action-server` or `rcc`, `plugins/rcc` verifies the binary's S
 | `actions-work-items` | `0.5.0` | `actions_work_items-0.5.0-py3-none-any.whl` | `0aaea32c8e3b9f25a1de40083909d684418e8b4288fd504383233f53b95dcbb4` |
 | `actions-work-items` | `0.5.0` | `actions_work_items-0.5.0.tar.gz` | `957366932bfc9adef1808b95a84d3cf0c3a1ba68e1db3ba5c77f9d34ceb983f9` |
 
+### 1.5 Work Items recovery release
+
+Use these published versions when qualifying the opt-in recovery flow described by [$rcc-workitems](../skills/rcc-workitems/SKILL.md). The tables above record the bootstrapper's own release qualification.
+
+| Component | Published package and tag | Source and release evidence |
+| --- | --- | --- |
+| Standalone SDK | [`actions-work-items==0.6.0`](https://pypi.org/pypi/actions-work-items/0.6.0/), tag [`actions-work-items-0.6.0`](https://github.com/joshyorko/actions/releases/tag/actions-work-items-0.6.0) | Commit `23fd69ae49c8aa5cc40988d333de663acf434e2f` includes the [durable recovery merge](https://github.com/joshyorko/actions/pull/382) for [Actions #381](https://github.com/joshyorko/actions/issues/381). [Tagged verify and publish jobs](https://github.com/joshyorko/actions/actions/runs/47934775399) passed. PyPI wheel `actions_work_items-0.6.0-py3-none-any.whl` SHA-256 `43bf0cbb11ae78f9e5acdc357a3702efd23b300d097e6977c1369b52adcd3a0f`. |
+| Managed Runtime | [`actions-runtime==1.3.0`](https://pypi.org/pypi/actions-runtime/1.3.0/), tag [`actions-runtime-1.3.0`](https://github.com/joshyorko/actions/releases/tag/actions-runtime-1.3.0) | Same source commit. Published dependency range is `actions-work-items>=0.6.0,<0.7.0`. See the [managed compatibility checks](../skills/action-server/references/native-capabilities.md#work-items-recovery-compatibility). |
+
+Verify the installed wheel and exercise recovery with the [synthetic validation recipe](../skills/rcc-workitems/references/recovery-validation.md). The tagged service and Floci receipts match the PyPI wheel digest. Service CI passed 33 checks across SQLite, PostgreSQL, MongoDB replica set, and Redis. Floci provisioned standalone MongoDB and recorded `PROVISIONED_RECOVERY_UNSUPPORTED`. Qualify native AWS DocumentDB and any deployed managed Runtime independently.
+
 ---
 
 ## 2. Scoped Capability & Qualification Matrix (Updated Only After Actual Receipts)

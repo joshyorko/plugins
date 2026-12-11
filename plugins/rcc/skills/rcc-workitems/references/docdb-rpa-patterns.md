@@ -1,18 +1,22 @@
 # DocDB RPA Production Patterns
 
-Source: local example `bps-rpa-cx-qa-bot-main`, inspected 2026-05-14 from the `plugins` workspace.
+This reference records application-managed queue, retry, artifact, and outbox patterns for existing RPA systems. Treat manual queue mutation, retry/reset helpers, outbox publication, and accounting procedures below as compatibility paths. For a new eligible `actions-work-items` queue that needs durable business-operation recovery, use the native recovery API and its explicit backend gate; do not build a second application-owned lifecycle ledger by default. These patterns do not make multi-step queue and remote-effect operations atomic or guarantee exactly-once effects.
 
-Use this reference when a robot treats DocumentDB/MongoDB as the durable work-item system, artifact store, retry source, replay source, or outbox boundary. It is a production RPA pattern, not just a bigger local adapter example.
+The recovery contract and compatibility matrix are pinned to [`actions-work-items-0.6.0`](https://github.com/joshyorko/actions/blob/actions-work-items-0.6.0/work-items/docs/recovery.md) (tag commit `23fd69ae49c8aa5cc40988d333de663acf434e2f`, including merge `1db81fc5e69ee28daaff653544686fa4e0b83bf2` for actions#381). See its [API example](https://github.com/joshyorko/actions/blob/actions-work-items-0.6.0/work-items/examples/recover_operation.py), [Floci provisioning guide](https://github.com/joshyorko/actions/blob/actions-work-items-0.6.0/work-items/docs/floci-recovery.md), and [actual service/release CI workflow](https://github.com/joshyorko/actions/blob/actions-work-items-0.6.0/.github/workflows/work_items_release.yml). The workflow tests the exact built wheel against persistent Redis, a transaction-enabled MongoDB replica set, PostgreSQL, and a separate Floci provisioning/topology lane.
+
+Use local-filesystem SQLite, a PostgreSQL fenced schema, or a backend that meets the tagged topology and durability requirements. MongoDB requires a transaction-capable replica set. Redis requires a standalone primary with AOF, `appendfsync always`, `noeviction`, and fsync during rewrites. Check those settings on the target deployment. Redis and MongoDB/DocumentDB are experimental backends in the SDK metadata. FileAdapter, Yorko, and arbitrary custom adapters reject enrollment and retain ordinary queue behavior.
+
+Floci provisions standalone MongoDB, which refuses recovery enrollment. Follow the [owner-run acceptance procedure](https://github.com/joshyorko/actions/blob/actions-work-items-0.6.0/work-items/docs/recovery.md#owner-run-native-acceptance) for native AWS DocumentDB engine qualification. Applications own stable business identity, input validation, effect verification for the exact attempt, external idempotency, receipt and artifact retention, destination deduplication, and review of ambiguous outcomes.
 
 ## Core Model
 
 The durable state boundary is the DocDB queue family:
 
 ```text
-cx_qa_run_<run_id>             # seed and producer input
-cx_qa_run_<run_id>_output      # consumer input
-cx_qa_run_<run_id>_results     # reporter, retry, dashboard, and outbox input
-cx_qa_run_<run_id>_reporter_output
+sample_run_<run_id>             # seed and producer input
+sample_run_<run_id>_output      # consumer input
+sample_run_<run_id>_results     # reporter, retry, dashboard, and outbox input
+sample_run_<run_id>_reporter_output
 rpa_results_outbox             # stable downstream sync contract
 ```
 
@@ -23,10 +27,10 @@ Typical local env files:
 ```json
 {
   "RC_WORKITEM_ADAPTER": "robocorp_adapters_custom._docdb.DocumentDBAdapter",
-  "DOCDB_URI": "mongodb://qauser:qapassword@localhost:27017/rpa_qa_workitems?authSource=admin&retryWrites=false",
-  "DOCDB_DATABASE": "bps_rpa_workitems",
-  "RC_WORKITEM_QUEUE_NAME": "cx_qa_run_local_output",
-  "RC_WORKITEM_OUTPUT_QUEUE_NAME": "cx_qa_run_local_results",
+  "DOCDB_URI": "mongodb://fixture:fixture@localhost:27017/sample_workitems?authSource=admin&retryWrites=false",
+  "DOCDB_DATABASE": "sample_workitems",
+  "RC_WORKITEM_QUEUE_NAME": "sample_run_local_output",
+  "RC_WORKITEM_OUTPUT_QUEUE_NAME": "sample_run_local_results",
   "RC_WORKITEM_FILES_DIR": "devdata/work_item_files",
   "RC_WORKITEM_ORPHAN_TIMEOUT_MINUTES": "30",
   "RC_WORKITEM_FILE_SIZE_THRESHOLD": "1000000"
@@ -56,7 +60,7 @@ tasks:
 `RunDocDBHelper` is a deliberate runtime boundary. It lets CI run helper scripts through the RCC Python environment without direct host-Python calls:
 
 ```bash
-export DOCDB_HELPER_ARGS_JSON='["count_docdb_items.py","--queue-name","cx_qa_run_local_output","--max-workers","3"]'
+export DOCDB_HELPER_ARGS_JSON='["count_docdb_items.py","--queue-name","sample_run_local_output","--max-workers","3"]'
 export DOCDB_HELPER_OUTPUT_FILE="output/docdb/matrix-output.json"
 rcc run -t RunDocDBHelper --silent
 ```
@@ -71,7 +75,7 @@ The helper should:
 
 ## CI Shape
 
-For DocDB-backed RPA workflows:
+For existing application-managed DocDB-backed RPA workflows:
 
 - validate environment/ref pairing before claiming scarce self-hosted runners,
 - generate one run-scoped base queue in setup,
@@ -96,11 +100,11 @@ Use DocDB for both item state and run evidence:
 - `run_artifacts` stores producer, consumer, reporter, and retry logs,
 - screenshots are attached to result work items or artifact records,
 - downloads materialize `work-items.json`, `work-items-final.json`, and `work-item-attempt-history.json` for dashboards, and
-- dashboards should prefer final per-call results after retry, not first-pass reporter summaries.
+- dashboards should use final per-record results after retry.
 
-Retry should copy only the fields needed to rerun the work item, increment `retry_count`, set `is_retry`, preserve safe source metadata, and mark the original failed item as queued. Avoid mutating downstream sync state while requeueing.
+In this compatibility path, retry copies only fields needed to rerun the item, increments `retry_count`, sets `is_retry`, preserves safe source metadata, and marks the original item queued. Avoid mutating downstream sync state while requeueing. For a new queue eligible for native recovery, use reviewed `retry`/`resolve` and fencing instead of directly mutating lifecycle state.
 
-Publish one stable outbox record per `(run_id, callid, form)` identity. Prefer the highest retry count and latest attempt timestamp. Preserve:
+Publish one stable outbox record per `(run_id, record_id, operation_kind)` identity. Prefer the highest retry count and latest attempt timestamp. Preserve:
 
 - `source.collection`, `source.item_id`, and `source.document_id`,
 - artifact/screenshot references,
@@ -117,8 +121,8 @@ Result payloads should make failures actionable without leaking sensitive data:
 status
 retry_count
 run_id
-callid/contact_id
-form/evaluationTemplateId
+record_id
+operation_kind
 failed_stage/stage
 error_category/failure_category
 failure_category_label
@@ -141,7 +145,7 @@ Create indexes for the whole queue family, not only the producer queue:
 - queue/state/created-at claim scans,
 - state/status and payload status,
 - run id and payload run id,
-- call/form duplicate checks,
+- record and operation duplicate checks,
 - reservation and claimed-until,
 - outbox identity and sync status, and
 - issue fingerprint registry if issue aggregation is enabled.

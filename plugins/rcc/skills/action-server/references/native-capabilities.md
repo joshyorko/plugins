@@ -2,7 +2,7 @@
 
 ## Release identity
 
-Use these as qualification pins for Runtime 1.2.0. Treat the server environment and each RCC worker as distinct. Add Work Items to the worker only if its code imports that SDK. Record the exact installed versions and keep the package's existing application and Python pins unless the upgrade requires a change.
+Use these as qualification pins for the Runtime 1.2.0 starter. Treat the server environment and each RCC worker as distinct. Add Work Items to the worker only if its code imports that SDK. Record the exact installed versions and keep the package's existing application and Python pins unless the upgrade requires a change.
 
 | Component | Release contract | Linux x86-64 artifact SHA-256 |
 | --- | --- | --- |
@@ -14,6 +14,15 @@ Use these as qualification pins for Runtime 1.2.0. Treat the server environment 
 | [Work Items 0.5.0](https://pypi.org/pypi/actions-work-items/0.5.0/json) | Inherited SDK. Its package pin cannot provision managed Work Items. | Universal wheel `0aaea32c8e3b9f25a1de40083909d684418e8b4288fd504383233f53b95dcbb4` |
 
 The [release changelog](https://github.com/joshyorko/actions/blob/9ac8bc591422e12a3a6e583cbac07a12b09e387a/action_server/docs/ACTIONS_RUNTIME_CHANGELOG.md) distinguishes the 1.2.0 catalog, guarded providers, profile commands, timeout and Core fixes from inherited services. The [bootstrapper's independent release matrix](../../../docs/capability-and-version-matrix.md) governs its opt-in installer and launcher. For adjacent work, see the [Runtime 1.1 qualification issue](https://github.com/joshyorko/plugins/issues/108) and the [separate Canvas plugin issue](https://github.com/joshyorko/plugins/issues/107).
+
+## Work Items recovery compatibility
+
+| Installed surface | Published contract |
+| --- | --- |
+| Standalone Work Items recovery | `actions-work-items==0.6.0` supports Python `>=3.10,<4`. Use the [version-matched recovery guide](https://github.com/joshyorko/actions/blob/actions-work-items-0.6.0/work-items/docs/recovery.md) in the worker environment. |
+| Managed Runtime Work Items | [Runtime 1.3.0 wheel metadata](https://pypi.org/pypi/actions-runtime/1.3.0/json) requires Work Items `>=0.6.0,<0.7.0`, Core `>=1.1.2,<2.0.0`, and Python `>=3.12,<3.14`. [Runtime 1.2.0](https://pypi.org/pypi/actions-runtime/1.2.0/json) requires Work Items `<0.6.0`. |
+
+For managed recovery, inspect the installed authorized SQL service and its queue, Run/Attempt, and grant configuration. The [version-matched implementation](https://github.com/joshyorko/actions/tree/actions-runtime-1.3.0/action_server/src/actions/server/managed_work_items) composes recovery reads from managed item, request, and audit records and delegates reviewed mutations to the service. Dependency compatibility alone does not qualify the deployed managed flow or its backend. Use the [RCC Work Items audit](../../rcc-workitems/SKILL.md) for standalone enrollment and the [release matrix](../../../docs/capability-and-version-matrix.md#15-work-items-recovery-release) for provenance.
 
 ## Decide what to adopt
 

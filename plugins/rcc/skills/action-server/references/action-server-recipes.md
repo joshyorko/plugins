@@ -295,7 +295,7 @@ When an action package launches RCC robots or other local processes:
 
 ## Work Items In Actions
 
-For Josh's community workflow template:
+For ordinary producer/consumer use with the Runtime 1.2.0 community workflow template, use these package pins.
 
 ```yaml
 dependencies:
@@ -316,6 +316,6 @@ for item in inputs:
         outputs.create({"processed": True, "source": item.payload})
 ```
 
-Use the `actions-work-items` SDK for package-level producer/consumer flows. See the [capability matrix](native-capabilities.md#decide-what-to-adopt) for the separate managed Work Items API. Use `robocorp.workitems` for RCC robot processes. Use `robocorp-adapters-custom` when the production robot workflow depends on custom backend adapters such as DocumentDB.
+For new eligible standalone recovery queues, use the [0.6.0 wheel and synthetic recipe](../../rcc-workitems/references/recovery-validation.md). Check the [published Runtime dependency range](native-capabilities.md#work-items-recovery-compatibility) before adopting managed recovery. Preserve existing `robocorp.workitems` and `robocorp-adapters-custom` contracts when they are the selected runtime or adapter.
 
 The community `workflow-producer-consumer` template stores its default SQLite queue under `ACTION_SERVER_DATADIR` by setting `RC_WORKITEM_DB_PATH`. Its `/api/work-items` UI/API path is SQLite/datadir-specific in the reviewed community branch; do not present it as a generic Redis/DocumentDB control plane.
