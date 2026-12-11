@@ -13,7 +13,7 @@ Use this skill to audit and upgrade existing Action Server packages and to autho
 - Work with `actions-core`, `actions-runtime`, `actions.mcp`, typed responses, `Secret`, `OAuth2Secret`, tests, lint dev tasks, OpenAPI, and local MCP endpoint validation.
 - Build and run existing Action Server packages in Docker/Compose. Read `references/container-deployment.md` for the pinned community runtime, reusable starter, datadir lifecycle, browser dependencies, and runtime smoke checks. Match the runtime's action library before selecting an image.
 - Use `actions-work-items` only when the action package itself needs producer/consumer work item behavior; switch to `$rcc-workitems` for adapter-heavy queue design.
-- If an action package uses `actions-work-items` with Redis, DocumentDB, retry/outbox, or cross-job queues, read the RCC work-items adapter references before changing action code.
+- For retry, replay, outbox, or cross-job queues, use [$rcc-workitems](../rcc-workitems/SKILL.md) to audit the installed SDK and backend. Check [recovery compatibility](references/native-capabilities.md#work-items-recovery-compatibility) before combining it with managed Runtime Work Items.
 
 ## Non-Goals
 

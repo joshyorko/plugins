@@ -8,7 +8,7 @@ For production DocumentDB/MongoDB queue ladders, retry/outbox design, CI helper 
 
 ## Adapter Lineage
 
-`robocorp-adapters-custom` predates the generalized `actions-work-items` package. Treat it as the production-proven adapter layer for classic `robocorp.workitems` robot workflows, especially DocumentDB/MongoDB queue families, GridFS attachments, explicit output queues, orphan recovery, retry handling, and RCC producer/consumer/reporter runs.
+`robocorp-adapters-custom` predates the generalized `actions-work-items` package. Treat it as an established adapter layer for classic `robocorp.workitems` robot workflows, especially DocumentDB/MongoDB queue families, GridFS attachments, explicit output queues, orphan recovery, retry handling, and RCC producer/consumer/reporter runs.
 
 `actions-work-items` is the later generalized package for Action Server and non-robot workflows. It offers Robocorp-style aliases and a similar API shape, but it has its own adapter contract and should not replace production `robocorp-adapters-custom` guidance.
 
@@ -73,7 +73,11 @@ Verify the consumer's PASS and output payloads, including any failed items; a ru
 
 ## actions-work-items
 
-Josh's `actions` community branch includes `actions-work-items>=0.2.4`, the later generalized package for Action Server-centered packages and other non-robot producer/consumer workflows.
+The `actions` project publishes `actions-work-items` for Action Server-centered packages and other non-robot producer/consumer workflows. Version `0.6.0` is published on PyPI; its recovery API and support boundaries are pinned to [release tag `actions-work-items-0.6.0`](https://github.com/joshyorko/actions/tree/actions-work-items-0.6.0). That tag resolves to `23fd69ae49c8aa5cc40988d333de663acf434e2f` and includes merge `1db81fc5e69ee28daaff653544686fa4e0b83bf2` (actions#382, implementing actions#381).
+
+For a new queue requiring business-operation replay, attempt fencing, verified recovery, or durable downstream delivery, evaluate the native `actions.work_items.recovery` API before building queue-mutation scripts. See the tagged [recovery guide and backend compatibility matrix](https://github.com/joshyorko/actions/blob/actions-work-items-0.6.0/work-items/docs/recovery.md), [offline API example](https://github.com/joshyorko/actions/blob/actions-work-items-0.6.0/work-items/examples/recover_operation.py), and [release CI workflow](https://github.com/joshyorko/actions/blob/actions-work-items-0.6.0/.github/workflows/work_items_release.yml). The API uses `RecoveryQueue` operations such as `submit`, `claim`, `finish`, `plan`, reviewed `retry`/`resolve`, `reconcile`, `repair_publications`, `pending_deliveries`, and `ack`; it is an explicit enrollment contract, not a drop-in enhancement for every existing adapter.
+
+Keep existing classic `robocorp.workitems`, custom adapter, and application-owned retry/manual queue mutation/outbox/accounting implementations on their current compatibility path unless deliberately migrating and qualifying the queue. Native recovery is not supported by FileAdapter, Yorko, or arbitrary custom adapters; ordinary producer/consumer APIs continue independently. MongoDB replica-set evidence and Floci provisioning are not AWS DocumentDB qualification. Applications still own business identity, validation and exact-effect probes, external side-effect idempotency, raw receipt/artifact retention and security, downstream delivery deduplication, and operator approval of ambiguous outcomes. The SDK does not guarantee a remote side effect or purge artifacts automatically.
 
 Install Redis or DocumentDB support with `actions-work-items[redis]`, `actions-work-items[docdb]`, `actions-work-items[documentdb]`, or `actions-work-items[all]`.
 
@@ -134,7 +138,7 @@ RC_WORKITEM_FILE_SIZE_THRESHOLD
 
 ## Custom Adapter Contract
 
-Custom adapters follow the Robocorp work item adapter shape. Josh's `robocorp_adapters_custom` adapters use:
+Custom adapters follow the Robocorp work item adapter shape. `robocorp_adapters_custom` adapters use:
 
 - `reserve_input() -> str`
 - `release_input(item_id, state, exception=None)`
@@ -146,13 +150,13 @@ Custom adapters follow the Robocorp work item adapter shape. Josh's `robocorp_ad
 - `add_file(item_id, name, content)`
 - `remove_file(item_id, name)`
 
-Josh's `actions-work-items` base adapter is similar but its `release_input` splits error fields into `exception_type`, `code`, and `message`, and its `add_file` signature includes `original_name`.
+The `actions-work-items` base adapter is similar but its `release_input` splits error fields into `exception_type`, `code`, and `message`, and its `add_file` signature includes `original_name`.
 
 Adapter implementations should make reservation, release, payload, and file behavior testable independently. Use local SQLite or file adapters in CI before testing distributed backends.
 
 ## robocorp-adapters-custom
 
-Josh's `robocorp_adapters_custom` repo provides these adapters:
+The `robocorp_adapters_custom` package provides these adapters:
 
 - SQLite: `robocorp_adapters_custom._sqlite.SQLiteAdapter`
 - Redis: `robocorp_adapters_custom._redis.RedisAdapter`
@@ -207,28 +211,30 @@ Common DocumentDB/MongoDB local env file:
 ```json
 {
   "RC_WORKITEM_ADAPTER": "robocorp_adapters_custom._docdb.DocumentDBAdapter",
-  "DOCDB_URI": "mongodb://qauser:qapassword@localhost:27017/rpa_qa_workitems?authSource=admin&retryWrites=false",
-  "DOCDB_DATABASE": "bps_rpa_workitems",
-  "RC_WORKITEM_QUEUE_NAME": "cx_qa_run_local",
-  "RC_WORKITEM_OUTPUT_QUEUE_NAME": "cx_qa_run_local_output",
+  "DOCDB_URI": "mongodb://fixture:fixture@localhost:27017/sample_workitems?authSource=admin&retryWrites=false",
+  "DOCDB_DATABASE": "sample_workitems",
+  "RC_WORKITEM_QUEUE_NAME": "sample_run_local",
+  "RC_WORKITEM_OUTPUT_QUEUE_NAME": "sample_run_local_output",
   "RC_WORKITEM_FILES_DIR": "devdata/work_item_files",
   "RC_WORKITEM_ORPHAN_TIMEOUT_MINUTES": "30",
   "RC_WORKITEM_FILE_SIZE_THRESHOLD": "1000000"
 }
 ```
 
-For production DocDB, prefer a run-scoped queue family:
+For legacy/application-managed production DocDB flows, use a run-scoped queue family:
 
 ```text
-cx_qa_run_<run_id> -> cx_qa_run_<run_id>_output -> cx_qa_run_<run_id>_results
+sample_run_<run_id> -> sample_run_<run_id>_output -> sample_run_<run_id>_results
 ```
+
+This queue ladder, helper-driven reset/requeue scripts, and app-owned retry/outbox/accounting logic are compatibility recipes. For new eligible queues needing durable recovery, use the native API above and its backend-specific enrollment/topology and durability gates rather than manually changing item lifecycle state.
 
 Each role should receive the exact queue and output queue in the job environment. Local `devdata/env-docdb-*.json` files are for local MongoDB smoke runs; do not pass them to live CI jobs because they can override live queue names, credentials, or database settings.
 
 When helpers such as `count_docdb_items.py`, `create_docdb_indexes.py`, `store_artifact_docdb.py`, `reset_failed_items.py`, or `publish_rpa_outbox.py` need the robot dependencies, expose an allowlisted RCC task and drive it through JSON args:
 
 ```bash
-export DOCDB_HELPER_ARGS_JSON='["count_docdb_items.py","--queue-name","cx_qa_run_local_output","--max-workers","3"]'
+export DOCDB_HELPER_ARGS_JSON='["count_docdb_items.py","--queue-name","sample_run_local_output","--max-workers","3"]'
 rcc run -t RunDocDBHelper --silent
 ```
 
@@ -348,7 +354,9 @@ Release Input Work Item   DONE
 
 Use `BUSINESS` for non-retryable data problems and `APPLICATION` for retryable technical failures. Modern Python code should prefer `BusinessException` and `ApplicationException`; keep the Robot Framework keywords only when maintaining `RPA.Robocorp.WorkItems` robots.
 
-## Operational Recovery
+## Legacy Operational Recovery Compatibility Path
+
+These task examples preserve application-owned queue diagnosis and orphan cleanup for existing classic/custom adapter workflows. For new eligible `actions-work-items` queues, use native recovery as described above; recovery enrollment is not supported by classic or custom adapters.
 
 Add `devTasks` for queue operations:
 
