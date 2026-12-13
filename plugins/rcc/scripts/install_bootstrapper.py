@@ -20,37 +20,28 @@ from urllib.parse import urlparse
 import zipfile
 from pathlib import Path, PurePosixPath
 
-PACKAGE_VERSION = "0.6.0"
-PACKAGE_SHA256 = "93c4c5f4e8ab169eec2e2a6001714b8e12e72f4b8b4d6dcfda71e93868d229ff"
-RUNTIME_VERSION = "1.1.1"
+PACKAGE_VERSION = "0.6.1"
+PACKAGE_SHA256 = "51e297c6ebac8abbaed99750dd212e9ab6ff1359f4f3a5ab315c00d232e46df7"
+RUNTIME_MANIFEST_PATH = Path(__file__).parents[1] / "bootstrapper/src/rcc_bootstrapper/runtime-manifest.json"
+RUNTIME_MANIFEST = json.loads(RUNTIME_MANIFEST_PATH.read_text(encoding="utf-8"))
+RUNTIME_VERSION = RUNTIME_MANIFEST["default_version"]
 RCC_VERSION = "18.19.11"
-PINS = {
-    ("linux", "x86_64"): (
-        "actions-runtime-1.1.1-linux64",
-        "8c27fbed198aef16c98cdc7a45230fbc4708b06dff1c3523aeddfcdf7840efd0",
-        "rcc-linux64",
-        "4d68609044d3a39a1728d571d54c77a6174215adb40eb9acd69ce5ad34a6db1f",
-        "https://github.com/joshyorko/actions/releases/download/actions-runtime-1.1.1/actions-runtime-1.1.1-linux64",
+RCC_PINS = {
+    "linux-x86_64": (
+        "rcc-linux64", "4d68609044d3a39a1728d571d54c77a6174215adb40eb9acd69ce5ad34a6db1f",
         "https://github.com/joshyorko/rcc/releases/download/v18.19.11/rcc-linux64",
     ),
-    ("windows", "AMD64"): (
-        "actions-runtime-1.1.1-windows64.exe",
-        "0388d7f2e4080ba5c3a800bb556f8f01a65aa4834f3698eceb240888288fd8d2",
-        "rcc-windows64.exe",
-        "58f43a3b3c54032740f224cb4a8bbf68c47c865cf2652084fb139b8ecc01cfd0",
-        (
-            "https://github.com/joshyorko/actions/releases/download/actions-runtime-1.1.1/"
-            "actions-runtime-1.1.1-windows64.exe"
-        ),
+    "windows-amd64": (
+        "rcc-windows64.exe", "58f43a3b3c54032740f224cb4a8bbf68c47c865cf2652084fb139b8ecc01cfd0",
         "https://github.com/joshyorko/rcc/releases/download/v18.19.11/rcc-windows64.exe",
     ),
 }
 PACKAGE_URL = (
-    "https://github.com/joshyorko/plugins/releases/download/v0.6.0/"
-    "rcc-actions-bootstrapper-0.6.0.zip"
+    f"https://github.com/joshyorko/plugins/releases/download/v{PACKAGE_VERSION}/"
+    f"rcc-actions-bootstrapper-{PACKAGE_VERSION}.zip"
 )
 PACKAGE_FILENAME = f"rcc-actions-bootstrapper-{PACKAGE_VERSION}.zip"
-MAX_DOWNLOAD_BYTES = 130 * 1024 * 1024
+MAX_DOWNLOAD_BYTES = 160 * 1024 * 1024
 MAX_PACKAGE_BYTES = 256 * 1024 * 1024
 MAX_PACKAGE_FILES = 256
 
@@ -58,13 +49,21 @@ MAX_PACKAGE_FILES = 256
 def platform_pin(system: str | None = None, machine: str | None = None) -> tuple[str, ...]:
     key = (system or sys.platform, machine or platform.machine())
     normalized = {"linux": "linux", "win32": "windows"}.get(key[0], key[0])
-    normalized_machine = {"x86_64": "x86_64", "AMD64": "AMD64"}.get(key[1], key[1])
+    normalized_machine = {"x86_64": "x86_64", "AMD64": "amd64", "aarch64": "arm64"}.get(
+        key[1], key[1].lower()
+    )
+    manifest_key = f"{normalized}-{normalized_machine}"
     try:
-        return PINS[(normalized, normalized_machine)]
+        runtime = RUNTIME_MANIFEST["releases"][RUNTIME_VERSION]["artifacts"][manifest_key]
+        rcc_name, rcc_sha, rcc_url = RCC_PINS[manifest_key]
     except KeyError as exc:
         raise RuntimeError(
             f"unsupported platform {key[0]}/{key[1]}; supported: Linux x86_64 and Windows AMD64"
         ) from exc
+    return (
+        runtime["name"], runtime["sha256"], rcc_name, rcc_sha,
+        runtime["url"], rcc_url,
+    )
 
 
 def digest_file(path: Path) -> str:
@@ -84,7 +83,7 @@ def download(url: str, destination: Path, expected_sha256: str) -> None:
             destination.parent.mkdir(parents=True, exist_ok=True)
             with tempfile.NamedTemporaryFile(dir=destination.parent, prefix=".download-", delete=False) as out:
                 temp_path = Path(out.name)
-                request = urllib.request.Request(url, headers={"User-Agent": "rcc-bootstrapper-setup/0.6.0"})
+                request = urllib.request.Request(url, headers={"User-Agent": f"rcc-bootstrapper-setup/{PACKAGE_VERSION}"})
                 with urllib.request.urlopen(request, timeout=60) as response:
                     if urlparse(response.geturl()).scheme != "https":
                         raise RuntimeError("release server redirected to a non-HTTPS URL")
@@ -205,6 +204,7 @@ def extract_package(archive_path: Path, destination: Path) -> None:
             "package.yaml",
             "__action_server_metadata__.json",
             "src/rcc_bootstrapper/bootstrapper_actions.py",
+            "src/rcc_bootstrapper/runtime-manifest.json",
         }
         if missing := required - names:
             raise RuntimeError(f"package ZIP missing required files: {sorted(missing)}")

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """End-to-end release dogfood and golden-path verifier for plugins/rcc/bootstrapper.
 
-Exercises against the real Actions Runtime 1.1.1 over HTTP /mcp in both local
+Exercises against the real Actions Runtime 1.3.0 over HTTP /mcp in both local
 keyless-loopback and explicit Bearer-key modes:
 1. Fail-closed binary SHA-256 verification before launching action-server.
 2. Unauthenticated /mcp rejection probe (401/403) + authenticated MCP handshake:
@@ -13,7 +13,7 @@ keyless-loopback and explicit Bearer-key modes:
    bootstrapper_plan -> bootstrapper_scaffold -> bootstrapper_validate -> bootstrapper_run -> bootstrapper_status -> bootstrapper_results.
 6. Controlled Failure Diagnosis & Retry:
    bootstrapper_run(simulate_failure=True) -> verify non-zero exit is reported as failed -> bootstrapper_results(query="failure_diagnosis") -> retry to succeeded.
-7. Runtime 1.1.1 Native Surfaces (optional Canvas and Managed Work Items checks in keyed mode):
+7. Runtime 1.3.0 Native Surfaces (optional Canvas and Managed Work Items checks in keyed mode):
    - Native Action Canvas MCP tool (capability_discover)
    - Managed Work Items HTTP API (/api/managed-work-items/v1/schema, /capabilities, and unauthenticated 401 rejection).
 8. Coordinated SQLite backup & clean owned runtime stop.
@@ -47,7 +47,7 @@ from bootstrapper_runtime import (  # noqa: E402
     start_owned_runtime,
     stop_owned_runtime,
 )
-from install_bootstrapper import PACKAGE_FILENAME  # noqa: E402
+from install_bootstrapper import PACKAGE_FILENAME, RUNTIME_VERSION  # noqa: E402
 
 
 def _find_free_port() -> int:
@@ -206,6 +206,9 @@ def run_dogfood_suite(
             expected_package_sha256=candidate_package_sha256,
             startup_timeout=300.0 if sys.platform == "win32" else 90.0,
         )
+        assert started["instance"]["runtime_version"] == RUNTIME_VERSION, (
+            f"installed runtime {started['instance']['runtime_version']} does not match pinned {RUNTIME_VERSION}"
+        )
         mcp_url = f"http://127.0.0.1:{port}/mcp"
         base_url = f"http://127.0.0.1:{port}"
 
@@ -223,10 +226,20 @@ def run_dogfood_suite(
                 {
                     "protocolVersion": "2025-03-26",
                     "capabilities": {},
-                    "clientInfo": {"name": "rcc-bootstrapper-dogfood", "version": "0.6.0"},
+                    "clientInfo": {"name": "rcc-bootstrapper-dogfood", "version": "0.6.1"},
                 },
             )
             client.request("notifications/initialized", {}, is_notification=True)
+            discovery_response = client.request(
+                "tools/call",
+                {"name": "bootstrapper_discover", "arguments": {}},
+            )
+            discovery = _extract_tool_json(discovery_response)
+            discovery_report = discovery.get("result", discovery)
+            pinned_runtime = discovery_report["binaries"]["action-server"]["pinned_version"]
+            assert pinned_runtime == RUNTIME_VERSION, (
+                f"discovery reports Runtime {pinned_runtime}; installer pins {RUNTIME_VERSION}"
+            )
 
             # Read template catalog MCP resource
             catalog_res = client.request(
@@ -476,7 +489,7 @@ def run_dogfood_suite(
             )
             assert (retry_run.get("result") or {}).get("state") == "succeeded"
 
-            # 5. Native Runtime 1.1.1 Surfaces (Canvas MCP + Managed Work Items HTTP on Linux)
+            # 5. Native Runtime 1.3.0 Surfaces (Canvas MCP + Managed Work Items HTTP on Linux)
             native_surfaces: dict[str, Any] = {"platform": sys.platform}
             if sys.platform == "linux" and "canvas_open" in smoke["discovered_tool_names"]:
                 canvas_ui_res = client.request(
@@ -534,7 +547,7 @@ def run_dogfood_suite(
                 {
                     "protocolVersion": "2025-03-26",
                     "capabilities": {},
-                    "clientInfo": {"name": "rcc-bootstrapper-keyless-dogfood", "version": "0.6.0"},
+                    "clientInfo": {"name": "rcc-bootstrapper-keyless-dogfood", "version": "0.6.1"},
                 },
             )
             noauth_client.request("notifications/initialized", {}, is_notification=True)
@@ -644,6 +657,7 @@ def run_dogfood_suite(
             },
             "mcp_handshake_and_discovery": {
                 "protocol_version": smoke["protocol_version"],
+                "pinned_runtime_version": pinned_runtime,
                 "server_info": smoke["server_info"],
                 "unauthenticated_rejection_probe": smoke["unauthenticated_rejection_probe"],
                 "discovered_tool_names": smoke["discovered_tool_names"],

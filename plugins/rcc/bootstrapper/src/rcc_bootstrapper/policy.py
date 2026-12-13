@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import re
 import shutil
@@ -12,25 +13,34 @@ import sys
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
+RUNTIME_MANIFEST = json.loads(Path(__file__).with_name("runtime-manifest.json").read_text(encoding="utf-8"))
+DEFAULT_RUNTIME_VERSION = str(RUNTIME_MANIFEST["default_version"])
+
+
+def _runtime_entries() -> list[dict[str, str]]:
+    return [
+        artifact
+        for release in RUNTIME_MANIFEST["releases"].values()
+        for artifact in release["artifacts"].values()
+    ]
+
+
 PINNED_SHA256_BY_ARTIFACT: dict[str, str] = {
-    "actions-runtime-1.1.1-linux64": "8c27fbed198aef16c98cdc7a45230fbc4708b06dff1c3523aeddfcdf7840efd0",
-    "actions-runtime-1.1.1-windows64.exe": "0388d7f2e4080ba5c3a800bb556f8f01a65aa4834f3698eceb240888288fd8d2",
-    "actions-runtime-1.1.1-macos-arm64": "6710985b3abf1b87b8719af8dad66d5b63f434a41de0f3eb355cd576fc570e91",
-    "actions-runtime-1.1.0-linux64": "e163684dc296f632a177e95d4f355ac6d4f2299c62aab53789f43a642f41c0f1",
-    "actions-runtime-1.1.0-windows64.exe": "44507e8dcd82fb367c616c699957611096bc05ff2ae5e0f41a11b98a98332098",
+    entry["name"]: entry["sha256"] for entry in _runtime_entries()
+}
+RUNTIME_ARTIFACT_BY_PLATFORM: dict[str, dict[str, str]] = {
+    key: artifact
+    for key, artifact in RUNTIME_MANIFEST["releases"][DEFAULT_RUNTIME_VERSION]["artifacts"].items()
+}
+KNOWN_VALID_RUNTIME_SHA256 = {entry["sha256"] for entry in _runtime_entries()}
+
+PINNED_SHA256_BY_ARTIFACT.update({
     "rcc-18.19.8-linux64": "ea8dc96e66d7a81536b03a344b4eaf44bbd94122585954e70290bd466f5de4b6",
     "rcc-18.19.8-windows64.exe": "f5e868af05382731f6675d98ed6ead7c7e95b250466bc5fee054b41817280a89",
     "rcc-18.19.8-macosarm64": "bf11dcee5a1e009a3f5b456bc8a24eb8f3f5d064eb7962c5e90956f13d4dfcba",
     "rcc-18.19.11-linux64": "4d68609044d3a39a1728d571d54c77a6174215adb40eb9acd69ce5ad34a6db1f",
     "rcc-18.19.11-windows64.exe": "58f43a3b3c54032740f224cb4a8bbf68c47c865cf2652084fb139b8ecc01cfd0",
-}
-
-KNOWN_VALID_RUNTIME_SHA256 = {
-    PINNED_SHA256_BY_ARTIFACT["actions-runtime-1.1.1-linux64"],
-    PINNED_SHA256_BY_ARTIFACT["actions-runtime-1.1.1-windows64.exe"],
-    PINNED_SHA256_BY_ARTIFACT["actions-runtime-1.1.0-linux64"],
-    PINNED_SHA256_BY_ARTIFACT["actions-runtime-1.1.0-windows64.exe"],
-}
+})
 
 KNOWN_VALID_RCC_SHA256 = {
     PINNED_SHA256_BY_ARTIFACT["rcc-18.19.8-linux64"],
@@ -332,15 +342,14 @@ def resolve_binary(name: str, explicit_path: str | Path | None = None) -> Path |
         return Path(found).resolve() if found else None
 
     versioned_home = _default_home()
-    versioned_bin = versioned_home / "versions" / "0.6.0" / "bin"
+    versioned_bin = versioned_home / "versions" / "0.6.1" / "bin"
     if any(
         _is_redirected_directory(path)
-        for path in (versioned_home, versioned_home / "versions", versioned_home / "versions" / "0.6.0", versioned_bin)
+        for path in (versioned_home, versioned_home / "versions", versioned_home / "versions" / "0.6.1", versioned_bin)
     ):
         raise PolicyViolationError("symlink_versioned_install", "Refusing redirected versioned Runtime/RCC paths.")
-    versioned_name = (
-        "actions-runtime-1.1.1-windows64.exe" if sys.platform == "win32" else "actions-runtime-1.1.1-linux64"
-    )
+    runtime_platform = "windows-amd64" if sys.platform == "win32" else "linux-x86_64"
+    versioned_name = RUNTIME_ARTIFACT_BY_PLATFORM[runtime_platform]["name"]
     if name == "rcc":
         versioned_name = "rcc-windows64.exe" if sys.platform == "win32" else "rcc-linux64"
     versioned_probe = versioned_bin / versioned_name
@@ -433,12 +442,10 @@ def verify_binary_before_execution(
         )
 
     actual_digest = sha256_file(resolved)
-    allowed = (
-        {expected_sha256.lower()}
-        if expected_sha256
-        else (KNOWN_VALID_RUNTIME_SHA256 if name == "action-server" else KNOWN_VALID_RCC_SHA256)
-    )
-    if actual_digest.lower() not in allowed:
+    allowed = KNOWN_VALID_RUNTIME_SHA256 if name == "action-server" else KNOWN_VALID_RCC_SHA256
+    if actual_digest.lower() not in allowed or (
+        expected_sha256 is not None and actual_digest.lower() != expected_sha256.lower()
+    ):
         raise PolicyViolationError(
             "untrusted_binary_digest",
             f"Refusing to execute '{resolved}': SHA-256 '{actual_digest}' is not in the pinned release allowlist for {name}.",

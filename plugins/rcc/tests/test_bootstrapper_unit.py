@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import hashlib
 import os
 import sys
 import tempfile
@@ -118,6 +119,28 @@ class BootstrapperUnitAndSecurityTests(unittest.TestCase):
         with self.assertRaises(PolicyViolationError) as ctx:
             verify_binary_before_execution("action-server", fake_bin)
         self.assertEqual(ctx.exception.code, "untrusted_binary_digest")
+        caller_digest = hashlib.sha256(fake_bin.read_bytes()).hexdigest()
+        with self.assertRaises(PolicyViolationError) as expected_ctx:
+            verify_binary_before_execution("action-server", fake_bin, expected_sha256=caller_digest)
+        self.assertEqual(expected_ctx.exception.code, "untrusted_binary_digest")
+
+    def test_runtime_manifest_is_shared_by_discovery_and_scaffolding(self) -> None:
+        from rcc_bootstrapper.policy import DEFAULT_RUNTIME_VERSION, RUNTIME_MANIFEST
+
+        self.assertEqual(DEFAULT_RUNTIME_VERSION, "1.3.0")
+        self.assertEqual(RUNTIME_MANIFEST["default_version"], DEFAULT_RUNTIME_VERSION)
+
+    def test_runtime_resolution_prefers_new_installed_pin_over_path(self) -> None:
+        import rcc_bootstrapper.policy as policy
+
+        with tempfile.TemporaryDirectory() as home:
+            binary = Path(home) / "versions" / "0.6.1" / "bin" / "actions-runtime-1.3.0-linux64"
+            binary.parent.mkdir(parents=True)
+            binary.write_text("runtime fixture", encoding="utf-8")
+            with patch.dict(os.environ, {"RCC_BOOTSTRAPPER_HOME": home}), patch.object(
+                policy.shutil, "which", return_value="/legacy/actions-runtime-1.1.1"
+            ):
+                self.assertEqual(policy.resolve_binary("action-server"), binary.resolve())
 
     def test_plan_does_not_mutate_disk_and_scaffold_is_non_empty_and_atomic(self) -> None:
         # Regression for legacy bug #1 & #12: bootstrap_action_package and create_robot wiped files to 0 bytes
@@ -366,7 +389,7 @@ class BootstrapperUnitAndSecurityTests(unittest.TestCase):
             with (
                 patch.object(bootstrapper_runtime, "_is_port_open", return_value=False),
                 patch.object(bootstrapper_runtime, "verify_binary_before_execution", side_effect=[("/runtime", "a" * 64), ("/rcc", "b" * 64)]),
-                patch.object(bootstrapper_runtime, "inspect_binary_health", return_value=SimpleNamespace(version="1.1.1")),
+                patch.object(bootstrapper_runtime, "inspect_binary_health", return_value=SimpleNamespace(version="1.3.0")),
             ):
                 launch = bootstrapper_runtime._prepare_runtime_launch(
                     datadir=self.datadir,
@@ -437,13 +460,16 @@ class BootstrapperUnitAndSecurityTests(unittest.TestCase):
             self.assertEqual(rendered["auth_mode"], "loopback-no-auth")
             self.assertEqual(rendered["codex_mcp_add_command"], "codex mcp add rcc-bootstrapper --url http://127.0.0.1:8765/mcp")
 
+            legacy_runtime = "/legacy/actions-runtime-1.1.1-linux64"
             installed = bootstrapper_runtime.install_systemd_service(
                 datadir=self.datadir,
                 unit_dir=unit_dir,
                 env_file=env_file,
                 approved_roots=[self.approved_root],
+                runtime_binary=legacy_runtime,
             )
             self.assertEqual(installed["auth_mode"], "loopback-no-auth")
+            self.assertIn(legacy_runtime, Path(installed["unit_path"]).read_text())
             self.assertFalse(env_file.exists())
             self.assertEqual(bootstrapper_runtime._read_env_file_key(env_file, "RCC_BOOTSTRAPPER_API_KEY"), None)
 
@@ -457,6 +483,10 @@ class BootstrapperUnitAndSecurityTests(unittest.TestCase):
             )
             self.assertEqual(preserved["auth_mode"], "api-key")
             self.assertEqual(bootstrapper_runtime._read_env_file_key(env_file, "RCC_BOOTSTRAPPER_API_KEY"), "existing-key")
+            unit_text = Path(preserved["unit_path"]).read_text()
+            self.assertNotIn(legacy_runtime, unit_text)
+            self.assertIn("--approved-root", unit_text)
+            self.assertIn(str(self.approved_root), unit_text)
             switched = bootstrapper_runtime.install_systemd_service(
                 datadir=self.datadir,
                 unit_dir=unit_dir,
@@ -534,7 +564,7 @@ class BootstrapperUnitAndSecurityTests(unittest.TestCase):
             patch.object(
                 bootstrapper_runtime,
                 "inspect_binary_health",
-                return_value=SimpleNamespace(version="1.1.1"),
+                return_value=SimpleNamespace(version="1.3.0"),
             ),
             patch.object(bootstrapper_runtime, "_is_port_open", side_effect=[False, True]),
             patch.object(bootstrapper_runtime.subprocess, "Popen", return_value=process) as popen,
@@ -650,7 +680,7 @@ class BootstrapperUnitAndSecurityTests(unittest.TestCase):
             patch.object(
                 bootstrapper_runtime,
                 "inspect_binary_health",
-                return_value=SimpleNamespace(version="1.1.1"),
+                return_value=SimpleNamespace(version="1.3.0"),
             ),
             patch.object(bootstrapper_runtime, "_is_port_open", return_value=False),
             patch.object(bootstrapper_runtime.subprocess, "Popen", return_value=FakeProc()) as popen,
