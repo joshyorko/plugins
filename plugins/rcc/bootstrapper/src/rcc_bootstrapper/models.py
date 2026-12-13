@@ -60,7 +60,7 @@ class DiscoverReport(BaseModel):
     """Result of bootstrapper_discover."""
 
     package_name: str = "rcc-actions-bootstrapper"
-    package_version: str = "0.6.0"
+    package_version: str = "0.6.1"
     approved_roots: list[str] = Field(default_factory=list)
     datadir: str
     action_templates: list[TemplateInfo] = Field(default_factory=list)

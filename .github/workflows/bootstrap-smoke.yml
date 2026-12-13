@@ -32,16 +32,16 @@ jobs:
         id: dogfood
         run: |
           curl -fsSL -o "$RUNNER_TEMP/action-server" \
-            https://github.com/joshyorko/actions/releases/download/actions-runtime-1.1.1/actions-runtime-1.1.1-linux64
-          echo "8c27fbed198aef16c98cdc7a45230fbc4708b06dff1c3523aeddfcdf7840efd0  $RUNNER_TEMP/action-server" | sha256sum -c -
+            https://github.com/joshyorko/actions/releases/download/actions-runtime-1.3.0/actions-runtime-1.3.0-linux64
+          echo "30068aa0f04614066f57b523a1fe34ad78cb3c41be73e2461ae47a8a6044d0d3  $RUNNER_TEMP/action-server" | sha256sum -c -
           chmod 755 "$RUNNER_TEMP/action-server"
           python3 plugins/rcc/scripts/build_bootstrapper_package.py \
             --action-server "$RUNNER_TEMP/action-server" \
-            --output "$RUNNER_TEMP/rcc-actions-bootstrapper-0.6.0.zip"
-          read -r candidate_sha256 _ < <(sha256sum "$RUNNER_TEMP/rcc-actions-bootstrapper-0.6.0.zip")
+            --output "$RUNNER_TEMP/rcc-actions-bootstrapper-0.6.1.zip"
+          read -r candidate_sha256 _ < <(sha256sum "$RUNNER_TEMP/rcc-actions-bootstrapper-0.6.1.zip")
           echo "candidate-package-sha256=$candidate_sha256" >> "$GITHUB_OUTPUT"
           python3 plugins/rcc/scripts/dogfood_bootstrapper.py \
-            --package-archive "$RUNNER_TEMP/rcc-actions-bootstrapper-0.6.0.zip" \
+            --package-archive "$RUNNER_TEMP/rcc-actions-bootstrapper-0.6.1.zip" \
             --candidate-package-sha256 "$candidate_sha256" \
             --output-receipt "$RUNNER_TEMP/rcc-bootstrapper-linux-install.json" \
             > "$RUNNER_TEMP/rcc-bootstrapper-linux-install.log"
@@ -59,8 +59,8 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: rcc-bootstrapper-candidate-0.6.0
-          path: ${{ runner.temp }}/rcc-actions-bootstrapper-0.6.0.zip
+          name: rcc-bootstrapper-candidate-0.6.1
+          path: ${{ runner.temp }}/rcc-actions-bootstrapper-0.6.1.zip
           if-no-files-found: error
 
       - name: Lint shell entrypoints
@@ -123,7 +123,7 @@ jobs:
 
       - uses: actions/download-artifact@v4
         with:
-          name: rcc-bootstrapper-candidate-0.6.0
+          name: rcc-bootstrapper-candidate-0.6.1
           path: ${{ runner.temp }}
 
       - name: Install validation dependencies
@@ -137,7 +137,7 @@ jobs:
           CANDIDATE_PACKAGE_SHA256: ${{ needs.validate-linux.outputs.candidate-package-sha256 }}
         run: |
           python plugins/rcc/scripts/dogfood_bootstrapper.py `
-            --package-archive "$env:RUNNER_TEMP\rcc-actions-bootstrapper-0.6.0.zip" `
+            --package-archive "$env:RUNNER_TEMP\rcc-actions-bootstrapper-0.6.1.zip" `
             --candidate-package-sha256 "$env:CANDIDATE_PACKAGE_SHA256" `
             --output-receipt "$env:RUNNER_TEMP\rcc-bootstrapper-windows-install.json" `
             > "$env:RUNNER_TEMP\rcc-bootstrapper-windows-install.log"

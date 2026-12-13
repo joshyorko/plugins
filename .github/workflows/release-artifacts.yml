@@ -101,19 +101,19 @@ jobs:
         env:
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
-          if [ "$RELEASE_TAG" = "v0.6.0" ]; then
+          if [ "$RELEASE_TAG" = "v0.6.1" ]; then
             curl -fsSL -o "$RUNNER_TEMP/action-server" \
-              https://github.com/joshyorko/actions/releases/download/actions-runtime-1.1.1/actions-runtime-1.1.1-linux64
-            echo "8c27fbed198aef16c98cdc7a45230fbc4708b06dff1c3523aeddfcdf7840efd0  $RUNNER_TEMP/action-server" | sha256sum -c -
+              https://github.com/joshyorko/actions/releases/download/actions-runtime-1.3.0/actions-runtime-1.3.0-linux64
+            echo "30068aa0f04614066f57b523a1fe34ad78cb3c41be73e2461ae47a8a6044d0d3  $RUNNER_TEMP/action-server" | sha256sum -c -
             chmod 755 "$RUNNER_TEMP/action-server"
             python3 plugins/rcc/scripts/build_bootstrapper_package.py \
               --action-server "$RUNNER_TEMP/action-server" \
-              --output dist/rcc-actions-bootstrapper-0.6.0.zip
+              --output dist/rcc-actions-bootstrapper-0.6.1.zip
             python3 - <<'PY'
           import hashlib
           from pathlib import Path
           from plugins.rcc.scripts.install_bootstrapper import PACKAGE_SHA256
-          artifact = Path("dist/rcc-actions-bootstrapper-0.6.0.zip")
+          artifact = Path("dist/rcc-actions-bootstrapper-0.6.1.zip")
           actual = hashlib.sha256(artifact.read_bytes()).hexdigest()
           if actual != PACKAGE_SHA256:
               raise SystemExit(f"bootstrapper package digest mismatch: {actual}")
@@ -138,3 +138,22 @@ jobs:
             dist/*-provenance.json
             dist/SHA256SUMS
           fail_on_unmatched_files: false
+
+      - name: Verify published RCC bootstrapper archive
+        if: github.ref_name == 'v0.6.1'
+        env:
+          PACKAGE_URL: https://github.com/joshyorko/plugins/releases/download/v0.6.1/rcc-actions-bootstrapper-0.6.1.zip
+          RUNNER_TEMP: ${{ runner.temp }}
+        run: |
+          curl -fsSL "$PACKAGE_URL" -o "$RUNNER_TEMP/rcc-actions-bootstrapper-published.zip"
+          python3 - <<'PY'
+          import hashlib
+          import os
+          from pathlib import Path
+          from plugins.rcc.scripts.install_bootstrapper import PACKAGE_SHA256
+          archive = Path(os.environ["RUNNER_TEMP"]) / "rcc-actions-bootstrapper-published.zip"
+          actual = hashlib.sha256(archive.read_bytes()).hexdigest()
+          if actual != PACKAGE_SHA256:
+              raise SystemExit(f"published bootstrapper archive digest mismatch: {actual}")
+          print(f"Published bootstrapper archive verified: {actual}")
+          PY

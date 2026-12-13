@@ -54,7 +54,7 @@ elif sys.platform == "win32":
 else:
     xdg_data_home = os.environ.get("XDG_DATA_HOME") or (Path.home() / ".local" / "share")
     _bootstrapper_home = Path(xdg_data_home) / "rcc-bootstrapper"
-_installed_package_dir = _bootstrapper_home / "versions" / "0.6.0" / "package"
+_installed_package_dir = _bootstrapper_home / "versions" / "0.6.1" / "package"
 if _configured_package_dir:
     BOOTSTRAPPER_PKG_DIR = Path(_configured_package_dir).expanduser().resolve()
 elif _installed_package_dir.is_dir():
@@ -78,6 +78,7 @@ if str(BOOTSTRAPPER_SRC_DIR) not in sys.path:
     sys.path.insert(0, str(BOOTSTRAPPER_SRC_DIR))
 
 from rcc_bootstrapper.policy import (  # noqa: E402
+    DEFAULT_RUNTIME_VERSION,
     KNOWN_VALID_RCC_SHA256,
     KNOWN_VALID_RUNTIME_SHA256,
     PINNED_SHA256_BY_ARTIFACT,
@@ -1383,7 +1384,7 @@ def run_mcp_smoke(
                 {
                     "protocolVersion": "2025-03-26",
                     "capabilities": {},
-                    "clientInfo": {"name": "rcc-bootstrapper-unauth-probe", "version": "0.6.0"},
+                    "clientInfo": {"name": "rcc-bootstrapper-unauth-probe", "version": "0.6.1"},
                 },
             )
             raise RuntimeError("Expected unauthenticated MCP request to be rejected with HTTP 401/403, but it succeeded.")
@@ -1396,7 +1397,7 @@ def run_mcp_smoke(
         {
             "protocolVersion": "2025-03-26",
             "capabilities": {},
-            "clientInfo": {"name": "rcc-bootstrapper-smoke", "version": "0.6.0"},
+            "clientInfo": {"name": "rcc-bootstrapper-smoke", "version": "0.6.1"},
         },
     )
     notif_resp = client.request("notifications/initialized", {}, is_notification=True)
@@ -1552,7 +1553,7 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         if args.command == "doctor":
-            as_health = inspect_binary_health("action-server", explicit_path=args.runtime_binary, pinned_version="1.1.1")
+            as_health = inspect_binary_health("action-server", explicit_path=args.runtime_binary, pinned_version=DEFAULT_RUNTIME_VERSION)
             rcc_health = inspect_binary_health("rcc", explicit_path=args.rcc_binary, pinned_version="18.19.11")
             verify_binary_before_execution("action-server", args.runtime_binary)
             verify_binary_before_execution("rcc", args.rcc_binary)

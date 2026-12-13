@@ -97,6 +97,7 @@ def build(action_server: str, output: Path) -> None:
                     "package.yaml",
                     "__action_server_metadata__.json",
                     "src/rcc_bootstrapper/bootstrapper_actions.py",
+                    "src/rcc_bootstrapper/runtime-manifest.json",
                 }
                 missing = required.difference(check.namelist())
                 if missing:

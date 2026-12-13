@@ -1,0 +1,47 @@
+{
+  "default_version": "1.3.0",
+  "releases": {
+    "1.3.0": {
+      "artifacts": {
+        "linux-x86_64": {
+          "name": "actions-runtime-1.3.0-linux64",
+          "sha256": "30068aa0f04614066f57b523a1fe34ad78cb3c41be73e2461ae47a8a6044d0d3",
+          "url": "https://github.com/joshyorko/actions/releases/download/actions-runtime-1.3.0/actions-runtime-1.3.0-linux64"
+        },
+        "windows-amd64": {
+          "name": "actions-runtime-1.3.0-windows64.exe",
+          "sha256": "523f44bd5019f6cb7f3559babaa269d2a6165f7d19022b467a9cc6160de46542",
+          "url": "https://github.com/joshyorko/actions/releases/download/actions-runtime-1.3.0/actions-runtime-1.3.0-windows64.exe"
+        }
+      }
+    },
+    "1.1.1": {
+      "artifacts": {
+        "linux-x86_64": {
+          "name": "actions-runtime-1.1.1-linux64",
+          "sha256": "8c27fbed198aef16c98cdc7a45230fbc4708b06dff1c3523aeddfcdf7840efd0"
+        },
+        "windows-amd64": {
+          "name": "actions-runtime-1.1.1-windows64.exe",
+          "sha256": "0388d7f2e4080ba5c3a800bb556f8f01a65aa4834f3698eceb240888288fd8d2"
+        },
+        "macos-arm64": {
+          "name": "actions-runtime-1.1.1-macos-arm64",
+          "sha256": "6710985b3abf1b87b8719af8dad66d5b63f434a41de0f3eb355cd576fc570e91"
+        }
+      }
+    },
+    "1.1.0": {
+      "artifacts": {
+        "linux-x86_64": {
+          "name": "actions-runtime-1.1.0-linux64",
+          "sha256": "e163684dc296f632a177e95d4f355ac6d4f2299c62aab53789f43a642f41c0f1"
+        },
+        "windows-amd64": {
+          "name": "actions-runtime-1.1.0-windows64.exe",
+          "sha256": "44507e8dcd82fb367c616c699957611096bc05ff2ae5e0f41a11b98a98332098"
+        }
+      }
+    }
+  }
+}

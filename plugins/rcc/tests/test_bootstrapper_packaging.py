@@ -30,6 +30,7 @@ def package_zip(path: Path) -> bytes:
         archive.writestr("src/rcc_bootstrapper/__init__.py", (source / "__init__.py").read_bytes())
         archive.writestr("src/rcc_bootstrapper/models.py", (source / "models.py").read_bytes())
         archive.writestr("src/rcc_bootstrapper/policy.py", (source / "policy.py").read_bytes())
+        archive.writestr("src/rcc_bootstrapper/runtime-manifest.json", (source / "runtime-manifest.json").read_bytes())
         archive.writestr("src/rcc_bootstrapper/bootstrapper_actions.py", "# fixture\n")
     return path.read_bytes()
 
@@ -53,6 +54,7 @@ class PackagingTests(unittest.TestCase):
                 archive.writestr("package.yaml", "spec-version: v2\n")
                 archive.writestr("__action_server_metadata__.json", "{}")
                 archive.writestr("src/rcc_bootstrapper/bootstrapper_actions.py", "# fixture\n")
+                archive.writestr("src/rcc_bootstrapper/runtime-manifest.json", "{}")
             return SimpleNamespace(returncode=0, stderr="")
 
         with tempfile.TemporaryDirectory() as temp:
@@ -70,6 +72,7 @@ class PackagingTests(unittest.TestCase):
                 "__action_server_metadata__.json",
                 "package.yaml",
                 "src/rcc_bootstrapper/bootstrapper_actions.py",
+                "src/rcc_bootstrapper/runtime-manifest.json",
             ])
 
     def test_setup_import_uses_only_stdlib_and_windows_assets_are_exe(self) -> None:
@@ -86,13 +89,29 @@ class PackagingTests(unittest.TestCase):
         pin = installer.platform_pin("win32", "AMD64")
         self.assertTrue(pin[0].endswith(".exe"))
         self.assertTrue(pin[2].endswith(".exe"))
+        self.assertEqual(installer.RUNTIME_VERSION, "1.3.0")
+        self.assertIn("v0.6.1/", installer.PACKAGE_URL)
+
+    def test_installer_runtime_pins_match_packaged_manifest(self) -> None:
+        for os_name, machine, key in (("linux", "x86_64", "linux-x86_64"), ("win32", "AMD64", "windows-amd64")):
+            pin = installer.platform_pin(os_name, machine)
+            artifact = installer.RUNTIME_MANIFEST["releases"]["1.3.0"]["artifacts"][key]
+            self.assertEqual((pin[0], pin[1], pin[4]), (artifact["name"], artifact["sha256"], artifact["url"]))
+
+    def test_installer_archive_url_and_digest_are_versioned_together(self) -> None:
+        self.assertEqual(
+            installer.PACKAGE_URL,
+            "https://github.com/joshyorko/plugins/releases/download/v0.6.1/rcc-actions-bootstrapper-0.6.1.zip",
+        )
+        self.assertEqual(len(installer.PACKAGE_SHA256), 64)
+        self.assertGreater(installer.MAX_DOWNLOAD_BYTES, 136_986_458)
 
     def test_runtime_launcher_imports_policy_from_extracted_package_without_pydantic(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             archive_path = root / "package.zip"
             package_zip(archive_path)
-            package_dir = root / "versions" / "0.6.0" / "package"
+            package_dir = root / "versions" / "0.6.1" / "package"
             installer.extract_package(archive_path, package_dir)
             shutil.copyfile(archive_path, package_dir.parent / "package.zip")
             env = {
@@ -153,7 +172,7 @@ class PackagingTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             home = Path(temp)
             runtime_name = installer.platform_pin()[0]
-            pinned = home / "versions" / "0.6.0" / "bin" / runtime_name
+            pinned = home / "versions" / "0.6.1" / "bin" / runtime_name
             pinned.parent.mkdir(parents=True)
             pinned.write_bytes(b"pinned")
             with (
@@ -312,7 +331,7 @@ class PackagingTests(unittest.TestCase):
             ):
                 with self.assertRaisesRegex(RuntimeError, "unavailable runtime"):
                     installer.install(home, package_url="https://example.invalid/package")
-            self.assertFalse((home / "versions" / "0.6.0").exists())
+            self.assertFalse((home / "versions" / "0.6.1").exists())
             self.assertFalse(any(path.name.startswith(".setup-") for path in home.iterdir()))
 
     def test_install_is_atomic_idempotent_and_keeps_state_separate(self) -> None:
@@ -380,7 +399,7 @@ class PackagingTests(unittest.TestCase):
             self.assertEqual(installer.digest_file(versions / "package.zip"), package_sha)
             self.assertTrue((Path(first["package_dir"]) / "src/rcc_bootstrapper/bootstrapper_actions.py").is_file())
             self.assertEqual(Path(first["ROBOCORP_HOME"]), home / "state" / "robocorp")
-            self.assertFalse((home / "versions" / "0.6.0" / "state").exists())
+            self.assertFalse((home / "versions" / "0.6.1" / "state").exists())
             receipt = json.loads((versions / "install-receipt.json").read_text(encoding="utf-8"))
             self.assertEqual(receipt["package_sha256"], package_sha)
             private_dirs = [home, home / "versions", versions, home / "state", home / "state" / "robocorp"]

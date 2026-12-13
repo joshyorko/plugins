@@ -19,6 +19,7 @@ from .models import (
     ValidateResult,
 )
 from .policy import (
+    DEFAULT_RUNTIME_VERSION,
     PolicyViolationError,
     default_datadir,
     get_approved_roots,
@@ -67,7 +68,7 @@ def bootstrapper_discover() -> Response[DiscoverReport]:
     """
     roots = [str(p) for p in get_approved_roots()]
     datadir = str(default_datadir())
-    as_health = inspect_binary_health("action-server", pinned_version="1.1.1")
+    as_health = inspect_binary_health("action-server", pinned_version=DEFAULT_RUNTIME_VERSION)
     rcc_health = inspect_binary_health("rcc", pinned_version="18.19.11")
 
     capabilities = {
