@@ -37,7 +37,7 @@ Check the [published pins and native capabilities](references/native-capabilitie
 ## First Inspection
 
 1. Locate `package.yaml`, action modules such as `my_actions.py`, `src/**`, `tests/**`, and `.action-server/` or datadir settings if present.
-2. Inspect dependencies, `pythonpath`, `dev-dependencies`, and `dev-tasks` before changing action code. For guarded RCC providers, read the [Actions mapping shape and release admission limits](../rcc-core/references/package-providers.md#actions-package-shape-and-admission); do not copy robot dependency lists into `package.yaml`.
+2. Inspect dependencies, `pythonpath`, `dev-dependencies`, and `dev-tasks` before changing action code. For guarded RCC providers, read the [Actions mapping shape and release admission limits](../rcc-core/references/package-providers.md#actions-package-shape-and-admission); do not copy robot dependency lists into `package.yaml`. Actions Runtime 1.2.0 and 1.3.0 reject `rcc.uv-version` and RCC v18.20.1. Keep the supported runtime pairing until both checks pass.
 3. Check secrets and typed inputs/outputs before writing sample payloads.
 4. Validate local endpoints only when Action Server is installed and intended for the project.
 5. For container work, inspect the existing Dockerfile, Compose config, runtime release, action-library imports, datadir mounts, and browser/system dependencies before adapting the bundled starter.

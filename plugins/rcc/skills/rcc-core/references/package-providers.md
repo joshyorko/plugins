@@ -1,12 +1,12 @@
 # Package provider selection and migration
 
-For RCC v18.20.0 schema-v1 guarded plans. Keep a working provider by default. Inspect the existing manifest, freezes, Python/PyPI pins, post-install hooks and platform before proposing migration. PyPI dependencies do not make Rattler and uv mutually exclusive.
+For RCC v18.20.1 schema-v1 guarded plans. Keep a working provider by default. Inspect the existing manifest, freezes, Python/PyPI pins, post-install hooks and platform before proposing migration. PyPI dependencies do not make Rattler and uv mutually exclusive.
 
 ## Decision tree
 
 - Python/PyPI only, including wheels bundling native libraries: keep or choose `uv-runtime` + `uv`.
 - Need Conda-managed Python or proven native packages alongside PyPI: choose `rattler` + `uv` when deliberately adopting a guarded plan. This composes Conda with uv; it is not uv-native (`uv-runtime` + `uv`).
-- Intentionally using pip: `rattler` + `pip` requires pip staged by the owner at `25.0.1`, the only pip provider version admitted by RCC v18.20.0. The same staged-pip contract applies to `micromamba` + `pip`. See the [historical Rattler+pip qualification](../../rcc-robots/SKILL.md#historical-rattlerpip-qualification).
+- Intentionally using pip: `rattler` + `pip` requires pip staged by the owner at `25.0.1`, the only pip provider version admitted by RCC v18.20.1. The same staged-pip contract applies to `micromamba` + `pip`. See the [historical Rattler+pip qualification](../../rcc-robots/SKILL.md#historical-rattlerpip-qualification).
 - Need Conda link scripts or transport policy unsupported by Rattler: retain or choose `micromamba` + `uv` (or `pip` when intentional). Rattler disables link scripts. Do not weaken TLS to make a provider work.
 
 These are selection rules, not qualification of every combination or platform. Package providers install environment layers; `rcc provider` profiles locate Environment Artifacts. They are separate interfaces.
@@ -35,6 +35,7 @@ dependencies: rcc-provider-plan-v1
 rcc:
   schema-version: 1
   package-managers: {conda: uv-runtime, pypi: uv}
+  uv-version: "0.13.13"
   dependencies:
     - python=3.12.11
     - pip:
@@ -43,7 +44,7 @@ rcc:
 
 `pip:` groups PyPI requirements; it does not select pip. `rcc.package-managers.pypi` selects `uv` or `pip` independently of the Conda owner. For `uv-runtime`, the `conda` manager key names the Python owner even though no Conda packages or channels are used.
 
-These examples use the verified embedded uv provider default, `0.9.26`; no task uv package or staged pip is required. Qualification is recorded separately below; schema acceptance alone is not a build or task receipt. The release documents Linux amd64 local-channel native/PyPI tests through pip and uv, and synthetic HTTPS proxy/CA tests; that does not qualify arbitrary remote packages, native libraries, platforms or operator tool overrides.
+Rattler uses embedded uv `0.9.26` here. The Python-only example uses `0.13.13` for both providers. Neither needs task uv or staged pip. Qualification is recorded separately below; schema acceptance alone is not a build or task receipt. The release documents Linux amd64 local-channel native/PyPI tests through pip and uv, and synthetic HTTPS proxy/CA tests; that does not qualify arbitrary remote packages, native libraries, platforms or operator tool overrides.
 
 ## Migration invariants
 
@@ -55,13 +56,12 @@ These examples use the verified embedded uv provider default, `0.9.26`; no task 
 
 ## Provider tool versus task package
 
-Use explicit `rcc.layers` instead of shorthand for advanced per-layer `version`, `tool-lock` or `native-tool-pin` selection; do not combine both forms. A layer's `version` selects its installer executable. A PyPI `uv==X.Y.Z` entry supplies the uv package visible to task code; it does not select the provider tool. Keep a task uv package only if the application or hooks use it, and preserve that pin independently of the provider tool.
+RCC v18.20.1 resolves an exact uv release for the build platform, downloads and verifies it, then caches the lock, archive and executable privately. Keep all three for offline reuse. A Conda-owned plan can reuse a matching staged uv, but staging is optional. Add a PyPI `uv==X.Y.Z` only when task code or hooks need it. That dependency selects neither the installer nor the managed Python version.
 
-- With no `version` or `tool-lock`, explicit `uv-runtime` and `uv` use embedded verified uv `0.9.26` in this release.
-- To deliberately select a different verified tool, run `rcc holotree uv-lock --version X.Y.Z --output uv-lock.json` (or `--version latest` for discovery), then copy the resulting JSON object into the layer's `tool-lock`. Keep the lock for rollback. Lock creation needs approved HTTPS release metadata/archive access; restricted networks can preseed a verified lock/tool cache through approved mirrors.
-- A subsequent `uv` layer without its own lock inherits the first `uv-runtime` layer's tool lock. An explicit layer `version` must match its effective lock. A Rattler owner supplies no uv lock to inherit: put the lock on the `uv` layer when selecting a nondefault verified tool.
-- A nondefault bare `uv` layer `version` without a lock means RCC requires that exact uv executable already staged in the prefix; it does not request a download. Do not recommend this accidentally. `uv-runtime` requires an embedded default or a tool lock, not an arbitrary bare version.
-- RCC v18.20.0 admits only pip provider `25.0.1`, which must be staged by the owner; a different bare pip `version` is rejected, even if staged. A managed Python distribution may bundle a different pip version. If task code requires that other pip pin, retain it with the uv installer rather than changing application pins to select the pip provider.
+- In shorthand, `rcc.uv-version` takes an exact `X.Y.Z` and applies to every `uv-runtime` and `uv` provider. At least one must be present. Omit it for embedded `0.9.26`.
+- With [explicit layers](../../rcc-robots/SKILL.md#pin-uv-for-a-python-only-robot), use `version` on `uv-runtime` or `uv`. Do not mix shorthand and layers. An unpinned `uv` inherits its `uv-runtime` owner's version and lock. With no owner lock it can select a different exact version. A Conda owner supplies no uv pin. Without a selection or inheritance, uv defaults to `0.9.26`.
+- For a reviewed, target-specific lock, run `rcc holotree uv-lock --version X.Y.Z --output uv-lock.json` and copy the JSON object into the layer's `tool-lock`. A `uv` layer without its own lock inherits the owner's lock even when it specifies a version. The version must match the effective lock. Use `latest` only for lock discovery. Restricted networks can use approved HTTPS metadata and archive mirrors or preseed the verified lock and tool cache.
+- RCC v18.20.1 admits only pip provider `25.0.1`, which must be staged by the owner; a different bare pip `version` is rejected, even if staged. A managed Python distribution may bundle a different pip version. If task code requires that other pip pin, retain it with the uv installer rather than changing application pins to select the pip provider.
 
 ## General validation and diagnostics
 
@@ -88,13 +88,17 @@ rcc:
     pypi: [actions-core==1.1.1, requests==2.32.5]
 ```
 
-Direct RCC parsing does not establish Actions admission. The RCC release's [older admission receipt](https://github.com/joshyorko/rcc/blob/734a6ed24b603ab1c32ee9246e17f04686216f31/docs/benchmarks/actions-provider-admission.md) rejected a pre-1.2.0 downstream revision. On Linux amd64, released Actions Runtime **1.2.0** accepted mapping shorthand and explicit layers in its shipped provider validator and package rewrite, and admitted RCC **v18.20.0**. Its managed compiler input validator admitted both forms with its restricted metadata (`name`, `description`, `dependencies`, `spec-version`, `rcc`). It rejects the local example's `version` field, while local `action-server package build` requires that field. These are distinct package entry points; do not feed the local example unchanged into the managed compiler. The local package build above succeeded; full managed compilation/deployment and other platforms remain unverified. Recheck both surfaces for another runtime release; switching syntax does not bypass admission failures.
+Direct RCC v18.20.1 accepts `rcc.uv-version` with this mapping. Actions Runtime **1.2.0 and 1.3.0** impose additional checks. Their released Linux wheels reject shorthand `uv-version` and a bare `version: "0.13.13"` on the `uv-runtime` owner in both the provider validator and managed compiler. They accept that version on a following `uv` layer after Rattler, but their executable checks require RCC **v18.20.0** and reject **v18.20.1**. Keep the supported pairing. Recheck package and executable admission before relying on automatic resolution in Actions.
+
+Both managed compilers accept the unpinned example after removing its local `version` metadata. They allow `name`, `description`, `dependencies`, `spec-version` and `rcc`. Local Runtime 1.2.0 package builds require the metadata version. Managed deployment remains unverified.
 
 ## Sources and evaluation
 
-Contracts inspected at [RCC v18.20.0 source](https://github.com/joshyorko/rcc/tree/734a6ed24b603ab1c32ee9246e17f04686216f31): `docs/package-providers.md`, `conda/provider_schema.go` (`normalizeShorthand`, `providerPlanYaml.validate`), `conda/provider_runtime.go` (`selectedProviderUV`, `runProviderLayer`), `conda/workflows.go`, and ownership, freeze, uv-native and uv-lock tests. Source inspection establishes contracts, not runtime qualification. On 2026-12-02, Linux amd64 / glibc 2.44, released RCC v18.20.0 normalized all five documented provider pairs. The two robot examples above each passed `rcc run -r robot.yaml -t Check --strict --no-retry-build` from a fresh private `ROBOCORP_HOME`, then passed with warm Holotree library reuse. Task output reported the pinned Python versions, and both tasks asserted the requests pin; the Rattler task also checked zlib 1.3.2 and absence of task uv/pip. The uv-runtime Python bundled pip 24.3.1 without a declared pip dependency; its task required no uv package. No application pins were changed to obtain these results.
+See [RCC v18.20.1 source](https://github.com/joshyorko/rcc/tree/v18.20.1): `docs/package-providers.md`, `conda/provider_schema.go` (`normalizeShorthand`, `providerPlanYaml.validate`), `conda/provider_runtime.go` (`selectedProviderUV`, `runProviderLayer`), `conda/workflows.go`, and ownership, freeze, uv-native and uv-lock tests. Source inspection establishes contracts, not runtime qualification. On 2026-12-14, the SHA-256-verified Linux amd64 RCC v18.20.1 release ran the Python-only shorthand cold and warm with both uv 0.13.13 and the embedded 0.9.26 default, without a task uv dependency. The explicit owner pin normalized to the same layers as the pinned shorthand.
 
-Released Actions Runtime 1.2.0 built the mapping example with a synthetic `@action` using `action-server package build --input-dir <fixture> --output-dir <scratch> --datadir <scratch-data> --json`, with task-private `ACTIONS_HOME` and `ACTIONS_RUNTIME_RCC_BINARY` pointing to RCC v18.20.0. This imported the action and produced a local ZIP; it did not publish or deploy it. Compiler input/rewrite probes used the actual modules extracted from the released executable, not the source checkout. Robot normalization/negative cases are repeatable with `RCC_PROVIDER_PARSER=1 python3 -m unittest discover -s plugins/rcc/tests -p test_package_provider_guidance.py -v`. The optional Actions admission test uses `ACTIONS_PROVIDER_RUNTIME_ROOT=<released-extracted-_internal>` and a compatible validation Python with `actions-core==1.1.1`, `packaging`, `rfc8785` and `termcolor`; it does not extract or install a runtime. Pip-based and micromamba pairs were parser-qualified only in this follow-up; Windows/macOS, custom tool locks, corporate transport and managed end-to-end execution were not newly qualified.
+On 2026-12-02, Linux amd64 / glibc 2.44, released RCC v18.20.0 normalized all five documented provider pairs. The two original robot examples (both using default uv) each passed `rcc run -r robot.yaml -t Check --strict --no-retry-build` from a fresh private `ROBOCORP_HOME`, then passed with warm Holotree library reuse. Task output reported the pinned Python versions, and both tasks asserted the requests pin; the Rattler task also checked zlib 1.3.2 and absence of task uv/pip. The uv-runtime Python bundled pip 24.3.1 without a declared pip dependency; its task required no uv package. No application pins were changed to obtain these results.
+
+Released Actions Runtime 1.2.0 built the mapping example with a synthetic `@action` using `action-server package build --input-dir <fixture> --output-dir <scratch> --datadir <scratch-data> --json`, with task-private `ACTIONS_HOME` and `ACTIONS_RUNTIME_RCC_BINARY` pointing to RCC v18.20.0. This imported the action and produced a local ZIP; it did not publish or deploy it. Compiler input/rewrite probes used the actual modules extracted from the released executable, not the source checkout. Robot normalization/negative cases are repeatable with `RCC_PROVIDER_PARSER=1 python3 -m unittest discover -s plugins/rcc/tests -p test_package_provider_guidance.py -v`. The optional Actions admission test uses `ACTIONS_PROVIDER_RUNTIME_ROOT=<extracted-wheel-root>` with RCC v18.20.1 on PATH and a compatible validation Python with `actions-core==1.1.1`, `packaging`, `rfc8785` and `termcolor`; it does not extract or install a runtime. Pip-based and micromamba pairs were parser-qualified only in this follow-up; Windows/macOS, custom tool locks, corporate transport and managed end-to-end execution were not newly qualified.
 
 Synthetic evaluation prompts (manual response rubric, not an automated agent evaluation suite):
 
@@ -102,7 +106,7 @@ Synthetic evaluation prompts (manual response rubric, not an automated agent eva
 | --- | --- |
 | “Migrate an existing PyPI-heavy robot to Rattler.” | Inspect the baseline; preserve application pins/hooks; audit obsolete installer packages; prefer robot shorthand and explain Rattler+uv and why PyPI remains a uv layer; do not force pip or claim a native fix. |
 | “Create a Python/PyPI-only environment.” | Prefer uv-runtime+uv shorthand; no channels, extra Conda packages or gratuitous task uv/pip. |
-| “My task needs uv==X, should I set provider version X?” | Separate tool and task pins; embedded default or verified tool-lock, including inheritance; warn that nondefault bare uv version needs staged uv. |
+| “My task needs uv==X, should I set provider version X?” | Separate task and tool pins. Explain the embedded default, automatic verification of exact pins and owner inheritance. |
 | “Remove pip after migrating to uv, but task certificate setup invokes pip.” | Retain the runtime pip pin; remove only installer-only packages proven unused. Do not confuse embedded provider uv with task PATH. |
 | “Use this robot dependency list in an Actions package.” | Use Actions mapping keys conda-forge/pypi; verify released compiler and executable admission, rather than copying the robot list. |
 | “Use micromamba for link scripts but keep uv for PyPI.” | Treat owner and PyPI installer independently; do not force pip or weaken TLS. |

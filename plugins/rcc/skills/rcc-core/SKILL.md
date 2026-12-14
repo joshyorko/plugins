@@ -18,6 +18,8 @@ Use this skill when the task is about RCC itself rather than a specific RCC-back
 
 Keep working environments by default. Python/PyPI-only uses `uv-runtime` + `uv`; Conda-managed Python/native packages can compose `rattler` + `uv`. PyPI packages do not require switching to pip. Read the [provider decision tree, guarded examples and tool/task pin rules](references/package-providers.md) before migrating; preserve application pins and hooks, but audit redundant installer packages.
 
+RCC v18.20.1+ accepts an exact `rcc.uv-version` in shorthand for all uv providers. In explicit layers an unpinned `uv` inherits its `uv-runtime` owner's version and lock. RCC verifies and caches the platform tool automatically. The default is `0.9.26`. Keep task dependencies independent. See [both robot forms](../rcc-robots/SKILL.md#pin-uv-for-a-python-only-robot).
+
 ## Experimental Rattler package plans (RCC v18.20.0+)
 
 Rattler is opt-in for new Conda plans. The scalar guard `dependencies: rcc-provider-plan-v1` enables the `rcc.schema-version: 1` plan; prefer `rcc.package-managers` shorthand for ordinary manifests and explicit `rcc.layers` for advanced tool pins/locks; without it, existing manifests retain their default provider and legacy decoding. For a robot, follow the [Rattler quickstart](../rcc-robots/SKILL.md#rattler-quickstart-rcc-v18200). For direct RCC use with `package.yaml`, the equivalent dependency section is:

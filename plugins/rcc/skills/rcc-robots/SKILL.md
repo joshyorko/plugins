@@ -13,6 +13,38 @@ Retain ownership of `robot.yaml`, `conda.yaml`, holotree, freeze files, task run
 
 Keep working environments by default. Python/PyPI-only uses `uv-runtime` + `uv`; Conda-managed Python/native packages can compose `rattler` + `uv`. PyPI packages do not require switching to pip. Read the [provider decision tree, guarded examples and tool/task pin rules](../rcc-core/references/package-providers.md) before migrating; preserve application pins and hooks, but audit redundant installer packages.
 
+## Pin uv for a Python-only robot
+
+With RCC v18.20.1+, use this `conda.yaml` to select one verified uv release for both providers. Omit `uv-version` for embedded `0.9.26`. RCC downloads, verifies and caches the tool for the target platform. No task uv installation is required.
+
+```yaml
+dependencies: rcc-provider-plan-v1
+rcc:
+  schema-version: 1
+  package-managers: {conda: uv-runtime, pypi: uv}
+  uv-version: "0.13.13"
+  dependencies:
+    - python=3.12.11
+    - pip:
+        - requests==2.32.5
+```
+
+The equivalent explicit plan pins the owner. The following `uv` layer inherits its version and any tool lock.
+
+```yaml
+dependencies: rcc-provider-plan-v1
+rcc:
+  schema-version: 1
+  layers:
+    - provider: uv-runtime
+      version: "0.13.13"
+      packages: [python=3.12.11]
+    - provider: uv
+      packages: [requests==2.32.5]
+```
+
+Check either form with `rcc ht hash conda.yaml --show-blueprint`. Both layers should show `0.13.13`. Run the robot to verify provisioning and task behavior.
+
 ## Rattler quickstart (RCC v18.20.0+)
 
 For a new Conda/PyPI robot, prefer Rattler+uv schema-v1 shorthand. The `pip:` group below lists PyPI packages; `pypi: uv` selects the installer. Rattler supplies Python/native packages, so this is not uv-native (`uv-runtime`+`uv`). No task uv or pip package is needed for this example. Existing manifests keep their default provider; add the guard only when deliberately adopting the experimental provider plan. The RCC v18.20.0 schema and qualification notes are in [upstream provider guidance](https://github.com/joshyorko/rcc/blob/v18.20.0/docs/package-providers.md#experimental-package-providers).
