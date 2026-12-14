@@ -53,6 +53,11 @@ class BootstrapperUnitAndSecurityTests(unittest.TestCase):
         self.approved_root.mkdir(parents=True, exist_ok=True)
         self.datadir = self.tmp_root / "datadir"
         self.datadir.mkdir(parents=True, exist_ok=True)
+        # Keep scaffold fixtures independent of the provider parser's RCC on PATH.
+        self.enterContext(patch.dict(os.environ, {
+            "RCC_BOOTSTRAPPER_RCC_BIN": str(self.tmp_root / "missing-rcc"),
+            "RCC_BOOTSTRAPPER_ACTION_SERVER_BIN": str(self.tmp_root / "missing-action-server"),
+        }))
         self._old_roots = os.environ.get("RCC_BOOTSTRAPPER_APPROVED_ROOTS")
         self._old_trusted_roots = os.environ.get("RCC_BOOTSTRAPPER_TRUSTED_PROJECT_ROOTS")
         self._old_datadir = os.environ.get("RCC_BOOTSTRAPPER_DATADIR")
