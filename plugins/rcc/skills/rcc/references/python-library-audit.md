@@ -40,7 +40,7 @@ Useful org-level repos found during the scan:
 
 - `robocorp-storage`: the boundary below replaces hosted asset examples; do not imply that configuring an endpoint ships a standalone backend.
 - `robocorp-vault`: local FileSecrets development guidance and `robocorp.log.suppress_variables()` examples are included below for secret rotation or credential generation tasks.
-- `robocorp-log`: `process_snapshot()` and suppression examples are included below for debugging long-running robots without leaking secrets.
+- `robocorp-log`: `process_snapshot()` and suppression examples are included below for debugging long-running robots without leaking secrets. For Python robots that want scoped redaction, progress checkpoints, and optional work-item helpers, [`actions-robot-utils==0.1.0`](https://pypi.org/project/actions-robot-utils/0.1.0/) (`RobotLog`, `Redactor`, `ProgressTracker`, `runtime_logging`, plus optional `[work-items]` extra requiring `actions-work-items>=0.6.0,<0.7.0`) is published on PyPI as an optional package (not required by Runtime or existing robots).
 - `actions-core`: use the existing Action Server references rather than duplicating or importing upstream action examples.
 - `actions.mcp`: consult the owning Action Server references for supported MCP v2 tooling.
 - `robocorp-browser`: browser examples below cover `configure_context(...)`, persistent-context constraints, and `browser.configure(install=True, isolated=True)` versus `python -m robocorp.browser install ... --isolated`.
@@ -190,6 +190,22 @@ def capture_debug_snapshot() -> None:
 
 Use `process_snapshot()` for targeted debugging of long-running or resource-sensitive robots. Keep secret suppression in place around sensitive variables before adding snapshots to a workflow.
 
+### Optional Redacted Robot Logging (`actions-robot-utils`)
+
+Install `actions-robot-utils==0.1.0` (or `actions-robot-utils[work-items]==0.1.0` with `actions-work-items==0.6.1`) only when a robot intentionally adopts its helpers; keep `robocorp.log.suppress_variables()` around sensitive operations:
+
+```python
+from actions.robot_utils import ProgressTracker, Redactor, RobotLog, runtime_logging
+
+logger = RobotLog(Redactor(keys=["customer_id", "api_token"]))
+with runtime_logging():
+    progress = ProgressTracker("Import", 100, interval_percent=25, emit=logger.info)
+    for n in range(1, 101):
+        progress.update(n)
+```
+
+With the optional `[work-items]` extra, `actions.robot_utils.work_items.require_payload(payload, "order_id")` validates required keys (raising `BusinessException`) and `translate_errors(RuntimeError, code="TRANSIENT_ERR")` maps errors to `ApplicationException` while preserving `ClaimRejected`.
+
 ### Asset Storage Boundary
 
 Upstream `robocorp.storage` constructs an `AssetsClient` using a Control Room workspace, endpoint, and token. It has no built-in generic local-provider selection. Do not use its `get_json` / `set_json` / file APIs as an implicitly self-hosted default. Use explicit user-owned files or storage interfaces for local workflows; a production owned Vault/Storage provider remains future work. Existing upstream integrations require a verified backend and explicit scope.
@@ -233,7 +249,7 @@ Prefer `actions-work-items` and user-owned adapters for new portable workflows. 
 ## Repo Scan Notes
 
 - `joshyorko/actions` branch `community` adds `templates/workflow-producer-consumer/` and includes it in `templates/packaging/templates-prod.json`; upstream `Sema4AI/actions` at the checked commit lists only minimal/basic/advanced/data-access templates there.
-- `joshyorko/actions` includes Action Server RCC utility code under `action_server/src/sema4ai/action_server/_rcc_robot_utils.py`, useful when documenting package/robot discovery and Action Server calling RCC.
+- `joshyorko/actions` includes Action Server RCC utility code under `action_server/src/actions/server/_rcc_runtime_adapter.py` (historically `action_server/src/sema4ai/action_server/_rcc_robot_utils.py`) and the independently published optional `robot-utils/` package (`actions-robot-utils==0.1.0`, tag `actions-robot-utils-0.1.0`).
 - `Sema4AI/gallery` is better for real action package shape, auth patterns, models, and `package.yaml` layout than for low-level library API docs.
 - `Sema4AI/cookbook` contains agent/action blueprints and invocation-context examples. Use it for higher-level patterns, not package API authority.
 - `joshyorko/rcc` docs emphasize isolated Python automation packages, endpoint overrides, dependency export/freeze flow, `rcc task script`, uv-native mode, and holotree caching. Use these to keep Python-library guidance tied to the actual runtime boundary.

@@ -88,7 +88,7 @@ rcc:
     pypi: [actions-core==1.1.1, requests==2.32.5]
 ```
 
-Direct RCC v18.20.1 accepts `rcc.uv-version` with this mapping. Actions Runtime **1.2.0 and 1.3.0** impose additional checks. Their released Linux wheels reject shorthand `uv-version` and a bare `version: "0.13.13"` on the `uv-runtime` owner in both the provider validator and managed compiler. They accept that version on a following `uv` layer after Rattler, but their executable checks require RCC **v18.20.0** and reject **v18.20.1**. Keep the supported pairing. Recheck package and executable admission before relying on automatic resolution in Actions.
+Direct RCC v18.20.1 accepts `rcc.uv-version` with this mapping. Actions Runtime **1.2.0, 1.3.0, and 1.4.0** impose additional checks. Their released Linux wheels reject shorthand `uv-version` and a bare `version: "0.13.13"` on the `uv-runtime` owner in both the provider validator and managed compiler. They accept that version on a following `uv` layer after Rattler, but their executable checks require RCC **v18.20.0** and reject **v18.20.1**. Keep the supported pairing. Recheck package and executable admission before relying on automatic resolution in Actions.
 
 Both managed compilers accept the unpinned example after removing its local `version` metadata. They allow `name`, `description`, `dependencies`, `spec-version` and `rcc`. Local Runtime 1.2.0 package builds require the metadata version. Managed deployment remains unverified.
 

@@ -218,7 +218,7 @@ class ProviderExampleTests(unittest.TestCase):
                     self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
 
     @unittest.skipUnless(os.environ.get('ACTIONS_PROVIDER_RUNTIME_ROOT'),
-                         'set ACTIONS_PROVIDER_RUNTIME_ROOT to extracted 1.2.0 or 1.3.0 wheel root')
+                         'set ACTIONS_PROVIDER_RUNTIME_ROOT to extracted 1.2.0, 1.3.0, or 1.4.0 wheel root')
     def test_released_actions_compiler_rewrite_and_rcc_admission(self):
         # Separate process: packaged runtime modules must not contaminate other tests.
         probe = r'''
@@ -232,7 +232,7 @@ from actions.server import _rcc_provider_plan as plan, _rcc_runtime_adapter as r
 from actions.server.deployments import package_revision_compiler as compiler, source_manifest
 from actions.server.vendored_deps.action_package_handling import create_conda_contents_from_package_yaml_contents as rewrite
 import yaml
-assert actions.server.__version__ in ('1.2.0', '1.3.0')
+assert actions.server.__version__ in ('1.2.0', '1.3.0', '1.4.0')
 for module in [actions.server, plan, runtime, compiler]:
     assert Path(module.__file__).resolve().is_relative_to(root), module.__file__
 package = yaml.safe_load(sys.stdin.read())

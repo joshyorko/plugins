@@ -253,8 +253,8 @@ def _fallback_stage_action_template(staging_dir: Path, template_name: str) -> st
             "    - python=3.12.12\n"
             "    - uv=0.8.17\n"
             "  pypi:\n"
-            "    - actions-core=1.1.0\n"
-            "    - actions-work-items=0.5.0\n",
+            "    - actions-core=1.1.2\n"
+            "    - actions-work-items=0.6.1\n",
             encoding="utf-8",
         )
         (staging_dir / "workflow_actions.py").write_text(
@@ -304,7 +304,7 @@ def _fallback_stage_action_template(staging_dir: Path, template_name: str) -> st
             "    - python=3.12.12\n"
             "    - uv=0.8.17\n"
             "  pypi:\n"
-            "    - actions-core=1.1.0\n",
+            "    - actions-core=1.1.2\n",
             encoding="utf-8",
         )
         (staging_dir / "showcase_actions.py").write_text(
@@ -335,7 +335,7 @@ def _fallback_stage_action_template(staging_dir: Path, template_name: str) -> st
             "    - python=3.12.12\n"
             "    - uv=0.9.26\n"
             "  pypi:\n"
-            "    - actions-core=1.1.0\n",
+            "    - actions-core=1.1.2\n",
             encoding="utf-8",
         )
         (staging_dir / "canvas.html").write_text("<!doctype html><html><body>Canvas View</body></html>\n", encoding="utf-8")
@@ -365,7 +365,7 @@ def _fallback_stage_action_template(staging_dir: Path, template_name: str) -> st
             "    - python=3.12.12\n"
             "    - uv=0.8.17\n"
             "  pypi:\n"
-            "    - actions-core=1.1.0\n",
+            "    - actions-core=1.1.2\n",
             encoding="utf-8",
         )
         (staging_dir / "text_actions.py").write_text(

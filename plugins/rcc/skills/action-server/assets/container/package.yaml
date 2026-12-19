@@ -8,7 +8,7 @@ rcc:
   package-managers: {conda: uv-runtime, pypi: uv}
   dependencies:
     conda-forge: [python=3.12.11]
-    pypi: [actions-core==1.1.1, actions-http-helper==1.0.3]
+    pypi: [actions-core==1.1.2, actions-http-helper==1.0.3]
 packaging:
   exclude:
     - ./.secrets/**

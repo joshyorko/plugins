@@ -41,6 +41,7 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 PLUGIN_ROOT = SCRIPT_DIR.parent
 from install_bootstrapper import (  # noqa: E402
     PACKAGE_SHA256,
+    PACKAGE_VERSION,
     verify_extracted_package,
     verify_installed_package,
 )
@@ -54,7 +55,7 @@ elif sys.platform == "win32":
 else:
     xdg_data_home = os.environ.get("XDG_DATA_HOME") or (Path.home() / ".local" / "share")
     _bootstrapper_home = Path(xdg_data_home) / "rcc-bootstrapper"
-_installed_package_dir = _bootstrapper_home / "versions" / "0.6.1" / "package"
+_installed_package_dir = _bootstrapper_home / "versions" / PACKAGE_VERSION / "package"
 if _configured_package_dir:
     BOOTSTRAPPER_PKG_DIR = Path(_configured_package_dir).expanduser().resolve()
 elif _installed_package_dir.is_dir():
@@ -1384,7 +1385,7 @@ def run_mcp_smoke(
                 {
                     "protocolVersion": "2025-03-26",
                     "capabilities": {},
-                    "clientInfo": {"name": "rcc-bootstrapper-unauth-probe", "version": "0.6.1"},
+                    "clientInfo": {"name": "rcc-bootstrapper-unauth-probe", "version": PACKAGE_VERSION},
                 },
             )
             raise RuntimeError("Expected unauthenticated MCP request to be rejected with HTTP 401/403, but it succeeded.")
@@ -1397,7 +1398,7 @@ def run_mcp_smoke(
         {
             "protocolVersion": "2025-03-26",
             "capabilities": {},
-            "clientInfo": {"name": "rcc-bootstrapper-smoke", "version": "0.6.1"},
+            "clientInfo": {"name": "rcc-bootstrapper-smoke", "version": PACKAGE_VERSION},
         },
     )
     notif_resp = client.request("notifications/initialized", {}, is_notification=True)

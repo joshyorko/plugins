@@ -37,8 +37,8 @@ Check the [published pins and native capabilities](references/native-capabilitie
 ## First Inspection
 
 1. Locate `package.yaml`, action modules such as `my_actions.py`, `src/**`, `tests/**`, and `.action-server/` or datadir settings if present.
-2. Inspect dependencies, `pythonpath`, `dev-dependencies`, and `dev-tasks` before changing action code. For guarded RCC providers, read the [Actions mapping shape and release admission limits](../rcc-core/references/package-providers.md#actions-package-shape-and-admission); do not copy robot dependency lists into `package.yaml`. Actions Runtime 1.2.0 and 1.3.0 reject `rcc.uv-version` and RCC v18.20.1. Keep the supported runtime pairing until both checks pass.
-3. Check secrets and typed inputs/outputs before writing sample payloads.
+2. Inspect dependencies, `pythonpath`, `dev-dependencies`, and `dev-tasks` before changing action code. For guarded RCC providers, read the [Actions mapping shape and release admission limits](../rcc-core/references/package-providers.md#actions-package-shape-and-admission); do not copy robot dependency lists into `package.yaml`. Actions Runtime 1.2.0, 1.3.0, and 1.4.0 reject `rcc.uv-version` and RCC v18.20.1. Keep the supported runtime pairing until both checks pass.
+3. Check secrets, login/auth boundaries, and typed inputs/outputs before writing sample payloads. In Runtime 1.4.0, keep `--oauth2-settings` YAML files outside the package root (N3 boundary guard), do not rely on interactive browser `OAuth2Secret` inheritance on exposed MCP endpoints (N1.9 fail-fast guard), and note that `action-server cloud verify-login` fails closed until an explicit `--hostname` is configured with `action-server cloud login` (see `references/action-server-recipes.md`).
 4. Validate local endpoints only when Action Server is installed and intended for the project.
 5. For container work, inspect the existing Dockerfile, Compose config, runtime release, action-library imports, datadir mounts, and browser/system dependencies before adapting the bundled starter.
 6. Import the action API from `actions` and MCP decorators from `actions.mcp`. Name action files `my_actions.py` or another nonconflicting name. A top-level `actions.py` or `actions/` directory shadows the installed `actions-core` package.
@@ -56,4 +56,4 @@ Check the [published pins and native capabilities](references/native-capabilitie
 - `assets/container/package.yaml`: pinned ACTIONS package v2 starter.
 - `../../bootstrapper/`: canonical bundled `rcc-actions-bootstrapper` Action package served via Actions Runtime `/mcp`.
 - `../../docs/adr-0001-actions-bootstrapper-mcp.md`, `../../docs/capability-and-version-matrix.md`, and `../../docs/dogfood-and-upgrade-guide.md`: architecture decisions, fail-closed SHA-256 release pin matrix, and `/mcp` dogfood workflow.
-- `../rcc/references/source-map.md`: repository source evidence; use the release matrix for Runtime 1.2.0 pins.
+- `../rcc/references/source-map.md`: repository source evidence; use the release matrix for Runtime 1.4.0 pins.

@@ -68,7 +68,7 @@ Use $action-server to upgrade this package.yaml, evaluate native catalog discove
 ```
 
 ```text
-Use $action-server to audit this existing Action Server repository for Runtime 1.2.0. Recommend changes with installed verification and rollback steps. Keep the repository read-only.
+Use $action-server to audit this existing Action Server repository for Runtime 1.4.0. Recommend changes with installed verification and rollback steps. Keep the repository read-only.
 ```
 
 ## Review Template Pins

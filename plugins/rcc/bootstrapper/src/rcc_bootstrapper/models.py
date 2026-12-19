@@ -6,6 +6,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
+from . import __version__
+
 ProjectKind = Literal["action", "robot"]
 RunState = Literal[
     "running",
@@ -60,7 +62,7 @@ class DiscoverReport(BaseModel):
     """Result of bootstrapper_discover."""
 
     package_name: str = "rcc-actions-bootstrapper"
-    package_version: str = "0.6.1"
+    package_version: str = __version__
     approved_roots: list[str] = Field(default_factory=list)
     datadir: str
     action_templates: list[TemplateInfo] = Field(default_factory=list)
