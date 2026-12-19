@@ -69,6 +69,15 @@ def markdown_links(text: str) -> list[str]:
 
 
 class RecipeContractTests(unittest.TestCase):
+    def test_shared_queue_guidance_is_visible_from_router(self) -> None:
+        target = "../rcc-workitems/SKILL.md#shared-queue-workers"
+        self.assertIn(target, markdown_links(ROUTER.read_text(encoding="utf-8")))
+        guide = (SKILLS / "rcc-workitems" / "SKILL.md").read_text(encoding="utf-8")
+        section = guide.split("## Shared queue workers\n", 1)[1].split("\n## ", 1)[0]
+        for term in ("fetch-repos-bot", "atomically reserve", "SQLite", "ARC", "Reconcile"):
+            with self.subTest(term=term):
+                self.assertIn(term, section)
+
     def test_expected_recipe_headings_fields_and_owners(self) -> None:
         for relative_path, recipes in RECIPES.items():
             document = SKILLS / relative_path
