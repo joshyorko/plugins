@@ -15,6 +15,20 @@ Use this skill for work item queues, adapters, and producer/consumer/reporter au
 4. Match each recovery need against the [version-matched SDK contract and compatibility matrix](https://github.com/joshyorko/actions/blob/actions-work-items-0.6.1/work-items/docs/recovery.md) for the verified 0.6.1 release. Prefer native recovery for new eligible queues. Confirm the corresponding guide and release evidence for any other installed version before proposing adoption.
 5. If RCC environment setup fails before code runs, switch to `$rcc-robots` and validate `robot.yaml`/`conda.yaml` first.
 
+## Shared queue workers
+
+Use [Fetch Repos Bot](https://github.com/joshyorko/fetch-repos-bot) as the reference scenario. Verify the revision under review against these rules before copying it. Older revisions split JSON files.
+
+- The producer records expected repository identities and publishes one item per repository. Finish production before sizing a finite worker pool. For streaming producers require a completion signal. An empty queue alone cannot prove completion.
+- Workers atomically reserve from one shared queue. A CI matrix sets worker count only. Use up to `min(max_workers, pending)` slots for a closed batch. Skip consumers on zero pending and still reconcile. Worker IDs identify logs and scratch directories. Never assign business records by worker index.
+- On one host or in one CI job, point all RCC processes at the same absolute local SQLite database and attachment root outside `output/`. Give each worker an isolated checkout or scratch area and artifact directory. Launch consumers concurrently and join them before reporting.
+- Across isolated ARC runners, use a qualified shared queue service and worker-accessible artifact storage. Copying a SQLite database into each job creates independent queues. If no service is available, use one job with local workers. Keep FileAdapter for explicit compatibility fixtures. Require a documented constraint before retaining static partitions.
+- Set input and output queues explicitly for each role. During migration inspect launch scripts, matrix generation, environment files, task code, report aggregation and dashboards for shard assumptions. Remove JSON splitting and merging from shared-queue paths.
+- Publish a verified archive reference or attachment per repository before reporting archive success. Preserve sanitized Robocorp logs by run, worker and attempt, including failures. Use Robot Utils for progress and safe messages. Keep final ZIP packaging independent of worker count.
+- Reconcile the expected identities with item states and durable results. Distinguish missing, duplicate, failed and still-reserved items, including malformed inputs that emitted no output. Report completeness separately from success. Use the recovery contract below when restart or replay guarantees are required.
+
+Acceptance requires overlapping consumers on uneven work, more items than workers, zero work, a malformed item and an interrupted worker. Check unique result identities, readable artifacts after worker exit and explicit accounting for unfinished claims. A green task exit alone is insufficient.
+
 ## Operating Rules
 
 - Preserve producer/consumer/reporter queue wiring and ordinary item lifecycle. Keep classic `robocorp.workitems`, File, Yorko, and unsupported custom queues on their existing paths. Explicitly select FileAdapter for [local classic compatibility fixtures](references/workitems-adapters.md#local-upstream-sdk-compatibility-fixtures). FileSecrets is test-only.

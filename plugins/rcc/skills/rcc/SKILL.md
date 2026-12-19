@@ -39,6 +39,8 @@ Load the owning specialist, then the linked recipe. These are entry points into 
 
 ## Router rules
 
+- For parallel consumers, CI matrices, or migrations from JSON shards, start with [shared queue workers](../rcc-workitems/SKILL.md#shared-queue-workers) in `$rcc-workitems`. Check the launcher and reporter as well as the adapter.
+
 - Do not keep detailed command recipes in this router. Load one specialist skill and its references.
 - Route `rcc env`, `rcc provider`, and `rcc cache serve` to `$rcc-core`. If the artifact problem is specifically a robot/package configuration or task-runtime problem, pull in `$rcc-robots` after the RCC lifecycle boundary is clear.
 - If a task crosses boundaries, start with the skill that owns the failing surface. Examples: a failing `rcc ht vars` before suite execution starts belongs to `$rcc-core`; a broken `robot.yaml` environment belongs to `$rcc-robots`; a wrong assertion in `robot_tests/ht_hash.robot` belongs to `$rcc-robot-framework`; choosing `RPA.Tables` versus a Python library belongs to `$rcc-rpaframework`.
