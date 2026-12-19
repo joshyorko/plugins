@@ -488,6 +488,7 @@ class BootstrapperUnitAndSecurityTests(unittest.TestCase):
             self.assertEqual(rendered["codex_mcp_add_command"], "codex mcp add rcc-bootstrapper --url http://127.0.0.1:8765/mcp")
 
             legacy_runtime = "/legacy/actions-runtime-1.1.1-linux64"
+            quoted_legacy_runtime = bootstrapper_runtime._systemd_quote_arg(str(Path(legacy_runtime).resolve()))
             installed = bootstrapper_runtime.install_systemd_service(
                 datadir=self.datadir,
                 unit_dir=unit_dir,
@@ -496,7 +497,7 @@ class BootstrapperUnitAndSecurityTests(unittest.TestCase):
                 runtime_binary=legacy_runtime,
             )
             self.assertEqual(installed["auth_mode"], "loopback-no-auth")
-            self.assertIn(legacy_runtime, Path(installed["unit_path"]).read_text())
+            self.assertIn(quoted_legacy_runtime, Path(installed["unit_path"]).read_text())
             self.assertFalse(env_file.exists())
             self.assertEqual(bootstrapper_runtime._read_env_file_key(env_file, "RCC_BOOTSTRAPPER_API_KEY"), None)
 
@@ -511,9 +512,10 @@ class BootstrapperUnitAndSecurityTests(unittest.TestCase):
             self.assertEqual(preserved["auth_mode"], "api-key")
             self.assertEqual(bootstrapper_runtime._read_env_file_key(env_file, "RCC_BOOTSTRAPPER_API_KEY"), "existing-key")
             unit_text = Path(preserved["unit_path"]).read_text()
-            self.assertNotIn(legacy_runtime, unit_text)
+            self.assertNotIn(quoted_legacy_runtime, unit_text)
+            self.assertNotIn("actions-runtime-1.1.1-linux64", unit_text)
             self.assertIn("--approved-root", unit_text)
-            self.assertIn(str(self.approved_root), unit_text)
+            self.assertIn(bootstrapper_runtime._systemd_quote_arg(str(self.approved_root.resolve())), unit_text)
             switched = bootstrapper_runtime.install_systemd_service(
                 datadir=self.datadir,
                 unit_dir=unit_dir,
