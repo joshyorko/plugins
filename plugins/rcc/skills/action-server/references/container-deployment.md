@@ -4,16 +4,16 @@ Use the bundled starter with the published `joshyorko/actions` Runtime wheel and
 
 ## Select the runtime
 
-Use the [release identity matrix](native-capabilities.md#release-identity) for a Runtime 1.2.0 upgrade. Qualify the image, the RCC-managed action environment, and Compose recreation together. The server and worker have separate dependency installations.
+Use the [release identity matrix](native-capabilities.md#release-identity) for a Runtime 1.4.0 upgrade. Qualify the image, the RCC-managed action environment, and Compose recreation together. The server and worker have separate dependency installations.
 
 The bundled [Dockerfile](../assets/container/Dockerfile) installs the Runtime and its libraries at these pins.
 
 | Component | Pin |
 | --- | --- |
-| `actions-runtime` | `1.2.0` |
-| `actions-core` | `1.1.1` |
+| `actions-runtime` | `1.4.0` |
+| `actions-core` | `1.1.2` |
 | `actions-http-helper` | `1.0.3` |
-| `actions-work-items` | `0.5.0` |
+| `actions-work-items` | `0.6.1` |
 | Python | `3.12.11`, Debian Bookworm, base image digest pinned |
 | Container architecture | `linux/amd64` |
 
@@ -37,7 +37,7 @@ cd my-action-container
 
 For an installed plugin, resolve its `action-server` skill directory and copy that directory's `assets/container` instead. Keep all starter files, including `.dockerignore` and `.gitignore`.
 
-For an existing action package, copy `Dockerfile`, `compose.yaml`, and `entrypoint.sh` into the package root. Merge the ignore rules into its existing ignore files. Keep its actual `package.yaml`, action code, `pythonpath`, and required data files; do not replace them with the demonstration package. Keep the existing provider and application pins by default. For Runtime 1.2.0, align the worker dependencies with the selected Core and Helper release bounds. The image's Python and the RCC-managed package environment are separate installations; changing a Docker build argument does not update `package.yaml`. Add package-specific OS libraries and CLIs to the Dockerfile before the non-root `USER` instruction.
+For an existing action package, copy `Dockerfile`, `compose.yaml`, and `entrypoint.sh` into the package root. Merge the ignore rules into its existing ignore files. Keep its actual `package.yaml`, action code, `pythonpath`, and required data files; do not replace them with the demonstration package. Keep the existing provider and application pins by default. For Runtime 1.4.0, align the worker dependencies with the selected Core and Helper release bounds. The image's Python and the RCC-managed package environment are separate installations; changing a Docker build argument does not update `package.yaml`. Add package-specific OS libraries and CLIs to the Dockerfile before the non-root `USER` instruction.
 
 ## Create the runtime secret and start
 
@@ -139,10 +139,10 @@ If your build network proxies HTTPS, supply its approved CA to APT and pip durin
 | Browser fails while action import passes | Launch the browser in the action environment; check binaries, OS libraries, writable cache, and shared memory. |
 | Proxy works for HTTP but MCP fails | Check `/mcp` routing, authorization, streaming, negotiated protocol, and session headers. |
 
-Runtime 1.2.0 consumes the literal environment variable `SEMA4AI_OPTIMIZE_FOR_CONTAINER=1`. The starter retains that implementation compatibility switch to select RCC's container mode and suppress the startup API-key banner. It does not select a different runtime or package ecosystem. Do not replace it with an invented `ACTIONS_...` variable unsupported by the selected release.
+Runtime 1.4.0 consumes the literal environment variable `SEMA4AI_OPTIMIZE_FOR_CONTAINER=1`. The starter retains that implementation compatibility switch to select RCC's container mode and suppress the startup API-key banner. It does not select a different runtime or package ecosystem. Do not replace it with an invented `ACTIONS_...` variable unsupported by the selected release.
 
 ## Sources
 
-- [ACTIONS Runtime 1.2.0 source](https://github.com/joshyorko/actions/tree/9ac8bc591422e12a3a6e583cbac07a12b09e387a), including `developer/toolkit.yaml`, `action_server/tasks.py`, `_actions_import.py`, `_rcc.py`, and `mcp/setup_mcp_server_v2.py`.
-- [Runtime 1.2.0 and library release metadata](native-capabilities.md#release-identity).
+- [ACTIONS Runtime 1.4.0 source](https://github.com/joshyorko/actions/tree/actions-runtime-1.4.0), including `developer/toolkit.yaml`, `action_server/tasks.py`, `_actions_import.py`, `_rcc.py`, and `mcp/setup_mcp_server_v2.py`.
+- [Runtime 1.4.0 and library release metadata](native-capabilities.md#release-identity).
 - Local examples inspected under `Projects/automation-control-plane/RPA/action_servers/`: [home-lab-actions Dockerfile](https://github.com/joshyorko/home-lab-actions/blob/88d0786deaf670852c7114a2a5770808485f722d/Dockerfile) and `docker-compose.yml`, [yo-dawg Dockerfile](https://github.com/joshyorko/yo-dawg/blob/fdaf7422d4dc333186ff88d8440c2e69008be9a1/Dockerfile) and `docker-compose.yaml`, and [actions-actual-budget-server Dockerfile](https://github.com/joshyorko/actions-actual-budget-server/blob/09ff8d78347955c92fd61e78ea79276f296e51bc/Dockerfile) and `docker-compose.yml`. These supplied non-root, volume, browser, and infrastructure patterns; their older runtime downloads and proxy configurations are not the current baseline. The inspected Docker/Compose files match those commits; unrelated local edits were left untouched.

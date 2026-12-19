@@ -20,8 +20,8 @@ from urllib.parse import urlparse
 import zipfile
 from pathlib import Path, PurePosixPath
 
-PACKAGE_VERSION = "0.6.1"
-PACKAGE_SHA256 = "51e297c6ebac8abbaed99750dd212e9ab6ff1359f4f3a5ab315c00d232e46df7"
+PACKAGE_VERSION = "0.6.3"
+PACKAGE_SHA256 = "f39451816781b8bdbdb3710a0bf855f8fa2e3dd348174ddacd98b662c501f23f"
 RUNTIME_MANIFEST_PATH = Path(__file__).parents[1] / "bootstrapper/src/rcc_bootstrapper/runtime-manifest.json"
 RUNTIME_MANIFEST = json.loads(RUNTIME_MANIFEST_PATH.read_text(encoding="utf-8"))
 RUNTIME_VERSION = RUNTIME_MANIFEST["default_version"]

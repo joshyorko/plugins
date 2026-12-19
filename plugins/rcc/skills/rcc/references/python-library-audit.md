@@ -40,7 +40,7 @@ Useful org-level repos found during the scan:
 
 - `robocorp-storage`: the boundary below replaces hosted asset examples; do not imply that configuring an endpoint ships a standalone backend.
 - `robocorp-vault`: local FileSecrets development guidance and `robocorp.log.suppress_variables()` examples are included below for secret rotation or credential generation tasks.
-- `robocorp-log`: `process_snapshot()` and suppression examples are included below for debugging long-running robots without leaking secrets.
+- `robocorp-log`: `process_snapshot()` and suppression examples are included below for debugging long-running robots without leaking secrets. Note that `actions-robot-utils 0.1.0` (`RobotLog`, `Redactor`, `ProgressTracker`, `runtime_logging`, plus optional `[work-items]` helpers) is in `joshyorko/actions` source (`robot-utils/`) but is not yet published on PyPI (`joshyorko/actions#398` pending); do not add a required PyPI dependency on it until published.
 - `actions-core`: use the existing Action Server references rather than duplicating or importing upstream action examples.
 - `actions.mcp`: consult the owning Action Server references for supported MCP v2 tooling.
 - `robocorp-browser`: browser examples below cover `configure_context(...)`, persistent-context constraints, and `browser.configure(install=True, isolated=True)` versus `python -m robocorp.browser install ... --isolated`.
@@ -233,7 +233,7 @@ Prefer `actions-work-items` and user-owned adapters for new portable workflows. 
 ## Repo Scan Notes
 
 - `joshyorko/actions` branch `community` adds `templates/workflow-producer-consumer/` and includes it in `templates/packaging/templates-prod.json`; upstream `Sema4AI/actions` at the checked commit lists only minimal/basic/advanced/data-access templates there.
-- `joshyorko/actions` includes Action Server RCC utility code under `action_server/src/sema4ai/action_server/_rcc_robot_utils.py`, useful when documenting package/robot discovery and Action Server calling RCC.
+- `joshyorko/actions` includes Action Server RCC utility code under `action_server/src/actions/server/_rcc_runtime_adapter.py` (historically `action_server/src/sema4ai/action_server/_rcc_robot_utils.py`) and source-only `robot-utils/` (`actions-robot-utils 0.1.0`, pending PyPI publication in `joshyorko/actions#398`).
 - `Sema4AI/gallery` is better for real action package shape, auth patterns, models, and `package.yaml` layout than for low-level library API docs.
 - `Sema4AI/cookbook` contains agent/action blueprints and invocation-context examples. Use it for higher-level patterns, not package API authority.
 - `joshyorko/rcc` docs emphasize isolated Python automation packages, endpoint overrides, dependency export/freeze flow, `rcc task script`, uv-native mode, and holotree caching. Use these to keep Python-library guidance tied to the actual runtime boundary.

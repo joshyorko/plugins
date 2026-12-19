@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import platform
 import re
 import shutil
 import stat
@@ -12,6 +13,8 @@ import subprocess
 import sys
 from dataclasses import asdict, dataclass
 from pathlib import Path
+
+from . import __version__
 
 RUNTIME_MANIFEST = json.loads(Path(__file__).with_name("runtime-manifest.json").read_text(encoding="utf-8"))
 DEFAULT_RUNTIME_VERSION = str(RUNTIME_MANIFEST["default_version"])
@@ -342,13 +345,18 @@ def resolve_binary(name: str, explicit_path: str | Path | None = None) -> Path |
         return Path(found).resolve() if found else None
 
     versioned_home = _default_home()
-    versioned_bin = versioned_home / "versions" / "0.6.1" / "bin"
+    versioned_bin = versioned_home / "versions" / __version__ / "bin"
     if any(
         _is_redirected_directory(path)
-        for path in (versioned_home, versioned_home / "versions", versioned_home / "versions" / "0.6.1", versioned_bin)
+        for path in (versioned_home, versioned_home / "versions", versioned_home / "versions" / __version__, versioned_bin)
     ):
         raise PolicyViolationError("symlink_versioned_install", "Refusing redirected versioned Runtime/RCC paths.")
-    runtime_platform = "windows-amd64" if sys.platform == "win32" else "linux-x86_64"
+    if sys.platform == "win32":
+        runtime_platform = "windows-amd64"
+    elif platform.machine().lower() in {"aarch64", "arm64"} and "linux-arm64" in RUNTIME_ARTIFACT_BY_PLATFORM:
+        runtime_platform = "linux-arm64"
+    else:
+        runtime_platform = "linux-x86_64"
     versioned_name = RUNTIME_ARTIFACT_BY_PLATFORM[runtime_platform]["name"]
     if name == "rcc":
         versioned_name = "rcc-windows64.exe" if sys.platform == "win32" else "rcc-linux64"

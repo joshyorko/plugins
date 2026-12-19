@@ -1,6 +1,6 @@
 {
   "name": "rcc",
-  "version": "0.6.2",
+  "version": "0.6.3",
   "description": "RCC & Actions Runtime skills plus an opt-in keyless-on-loopback Actions/Robot Bootstrapper MCP package for Environment Artifacts, providers, trust, coordination, robots, work items, Action Server, CI, and offline Tealdeer reference.",
   "author": {
     "name": "Josh Yorko",

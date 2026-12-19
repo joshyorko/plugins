@@ -130,20 +130,42 @@ class BootstrapperUnitAndSecurityTests(unittest.TestCase):
         self.assertEqual(expected_ctx.exception.code, "untrusted_binary_digest")
 
     def test_runtime_manifest_is_shared_by_discovery_and_scaffolding(self) -> None:
-        from rcc_bootstrapper.policy import DEFAULT_RUNTIME_VERSION, RUNTIME_MANIFEST
+        from rcc_bootstrapper.policy import DEFAULT_RUNTIME_VERSION, KNOWN_VALID_RUNTIME_SHA256, RUNTIME_MANIFEST
 
-        self.assertEqual(DEFAULT_RUNTIME_VERSION, "1.3.0")
+        self.assertEqual(DEFAULT_RUNTIME_VERSION, "1.4.0")
         self.assertEqual(RUNTIME_MANIFEST["default_version"], DEFAULT_RUNTIME_VERSION)
+        artifacts = RUNTIME_MANIFEST["releases"]["1.4.0"]["artifacts"]
+        self.assertEqual(set(artifacts.keys()), {"linux-x86_64", "linux-arm64", "windows-amd64"})
+        for entry in artifacts.values():
+            self.assertIn(entry["sha256"], KNOWN_VALID_RUNTIME_SHA256)
 
     def test_runtime_resolution_prefers_new_installed_pin_over_path(self) -> None:
         import rcc_bootstrapper.policy as policy
 
         with tempfile.TemporaryDirectory() as home:
-            binary = Path(home) / "versions" / "0.6.1" / "bin" / "actions-runtime-1.3.0-linux64"
+            binary = Path(home) / "versions" / "0.6.3" / "bin" / "actions-runtime-1.4.0-linux64"
             binary.parent.mkdir(parents=True)
             binary.write_text("runtime fixture", encoding="utf-8")
-            with patch.dict(os.environ, {"RCC_BOOTSTRAPPER_HOME": home}), patch.object(
-                policy.shutil, "which", return_value="/legacy/actions-runtime-1.1.1"
+            with (
+                patch.dict(os.environ, {"RCC_BOOTSTRAPPER_HOME": home, "RCC_BOOTSTRAPPER_ACTION_SERVER_BIN": ""}),
+                patch.object(policy.sys, "platform", "linux"),
+                patch.object(policy.platform, "machine", return_value="x86_64"),
+                patch.object(policy.shutil, "which", return_value="/legacy/actions-runtime-1.1.1"),
+            ):
+                self.assertEqual(policy.resolve_binary("action-server"), binary.resolve())
+
+    def test_runtime_resolution_selects_linux_arm64_binary_on_aarch64(self) -> None:
+        import rcc_bootstrapper.policy as policy
+
+        with tempfile.TemporaryDirectory() as home:
+            binary = Path(home) / "versions" / "0.6.3" / "bin" / "actions-runtime-1.4.0-linuxarm64"
+            binary.parent.mkdir(parents=True)
+            binary.write_text("runtime arm64 fixture", encoding="utf-8")
+            with (
+                patch.dict(os.environ, {"RCC_BOOTSTRAPPER_HOME": home, "RCC_BOOTSTRAPPER_ACTION_SERVER_BIN": ""}),
+                patch.object(policy.sys, "platform", "linux"),
+                patch.object(policy.platform, "machine", return_value="aarch64"),
+                patch.object(policy.shutil, "which", return_value="/legacy/actions-runtime-1.1.1"),
             ):
                 self.assertEqual(policy.resolve_binary("action-server"), binary.resolve())
 
@@ -394,7 +416,7 @@ class BootstrapperUnitAndSecurityTests(unittest.TestCase):
             with (
                 patch.object(bootstrapper_runtime, "_is_port_open", return_value=False),
                 patch.object(bootstrapper_runtime, "verify_binary_before_execution", side_effect=[("/runtime", "a" * 64), ("/rcc", "b" * 64)]),
-                patch.object(bootstrapper_runtime, "inspect_binary_health", return_value=SimpleNamespace(version="1.3.0")),
+                patch.object(bootstrapper_runtime, "inspect_binary_health", return_value=SimpleNamespace(version="1.4.0")),
             ):
                 launch = bootstrapper_runtime._prepare_runtime_launch(
                     datadir=self.datadir,
@@ -569,7 +591,7 @@ class BootstrapperUnitAndSecurityTests(unittest.TestCase):
             patch.object(
                 bootstrapper_runtime,
                 "inspect_binary_health",
-                return_value=SimpleNamespace(version="1.3.0"),
+                return_value=SimpleNamespace(version="1.4.0"),
             ),
             patch.object(bootstrapper_runtime, "_is_port_open", side_effect=[False, True]),
             patch.object(bootstrapper_runtime.subprocess, "Popen", return_value=process) as popen,
@@ -685,7 +707,7 @@ class BootstrapperUnitAndSecurityTests(unittest.TestCase):
             patch.object(
                 bootstrapper_runtime,
                 "inspect_binary_health",
-                return_value=SimpleNamespace(version="1.3.0"),
+                return_value=SimpleNamespace(version="1.4.0"),
             ),
             patch.object(bootstrapper_runtime, "_is_port_open", return_value=False),
             patch.object(bootstrapper_runtime.subprocess, "Popen", return_value=FakeProc()) as popen,

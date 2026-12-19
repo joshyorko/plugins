@@ -151,4 +151,4 @@ Use a secret without exposing it
     # Pass fields directly to the client; never Log ${secret} or its values.
 ```
 
-Register protection before sensitive calls. For a modern Python robot, use its logging/redaction APIs and retain no secret value in screenshots, artifacts, exceptions, or HTTP diagnostics.
+Register protection before sensitive calls. For a modern Python robot, use `robocorp.log` (`suppress_variables()`) and retain no secret value in screenshots, artifacts, exceptions, or HTTP diagnostics. (`actions-robot-utils 0.1.0` adds scoped `RobotLog`/`Redactor` helpers in `joshyorko/actions` source, but its PyPI publication via `joshyorko/actions#398` is still pending; do not require it as a PyPI dependency yet.)

@@ -2,15 +2,15 @@
 FROM python:3.12.11-slim-bookworm@sha256:519591d6871b7bc437060736b9f7456b8731f1499a57e22e6c285135ae657bf7
 
 # Refresh the Runtime and library pins together.
-ARG ACTIONS_RUNTIME_VERSION=1.2.0
-ARG ACTIONS_CORE_VERSION=1.1.1
+ARG ACTIONS_RUNTIME_VERSION=1.4.0
+ARG ACTIONS_CORE_VERSION=1.1.2
 RUN test "$(dpkg --print-architecture)" = amd64 \
     && apt-get update \
     && apt-get install --no-install-recommends -y ca-certificates curl procps \
     && rm -rf /var/lib/apt/lists/* \
     && python -m pip install --no-cache-dir \
        "actions-runtime==${ACTIONS_RUNTIME_VERSION}" "actions-core==${ACTIONS_CORE_VERSION}" \
-       "actions-http-helper==1.0.3" "actions-work-items==0.5.0"
+       "actions-http-helper==1.0.3" "actions-work-items==0.6.1"
 
 RUN groupadd --gid 10001 action-user \
     && useradd --uid 10001 --gid 10001 --create-home action-user \

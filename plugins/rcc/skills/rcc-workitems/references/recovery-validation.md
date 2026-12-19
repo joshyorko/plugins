@@ -1,6 +1,6 @@
 # Synthetic queue recovery validation
 
-Use this as a release-pinned offline smoke and a cutover checklist for a legacy producer/consumer queue. It uses synthetic identities and the published `actions-work-items` wheel only. The selected source is tag `actions-work-items-0.6.0` at `23fd69ae49c8aa5cc40988d333de663acf434e2f` (includes PR #382).
+Use this as a release-pinned offline smoke and a cutover checklist for a legacy producer/consumer queue. It uses synthetic identities and the published `actions-work-items` wheel only. The selected source is tag `actions-work-items-0.6.1` at `94e9831c63b12464c6cf1443a0f81a1f487f1663` (PR #395: `#391` ordinary DocumentDB orphan recovery fix, SQLite reconciliation hardening, and public `ClaimRejected` export).
 
 ## Audit before mapping
 
@@ -24,23 +24,24 @@ set -eu
 recovery_tmp=$(mktemp -d)
 sdk_python="$recovery_tmp/venv/bin/python"
 sdk_src="$recovery_tmp/actions"
-sdk_wheel="$recovery_tmp/actions_work_items-0.6.0-py3-none-any.whl"
+sdk_wheel="$recovery_tmp/actions_work_items-0.6.1-py3-none-any.whl"
 python3.12 -m venv --without-pip "$recovery_tmp/venv"
 python3 -m pip --python "$sdk_python" download --index-url https://pypi.org/simple \
-  --only-binary=:all: --no-deps --dest "$recovery_tmp" actions-work-items==0.6.0
-printf '%s  %s\n' 43bf0cbb11ae78f9e5acdc357a3702efd23b300d097e6977c1369b52adcd3a0f "$sdk_wheel" | sha256sum -c -
+  --only-binary=:all: --no-deps --dest "$recovery_tmp" actions-work-items==0.6.1
+printf '%s  %s\n' 8cf1bfa0358ec370aad2041077aa7ef9b009925f9d5e99a5866329782ad313a9 "$sdk_wheel" | sha256sum -c -
 python3 -m pip --python "$sdk_python" install "$sdk_wheel" pytest==9.2.0 pytest-asyncio==1.5.0
-git clone --filter=blob:none --no-checkout --depth=1 --branch actions-work-items-0.6.0 \
+git clone --filter=blob:none --no-checkout --depth=1 --branch actions-work-items-0.6.1 \
   https://github.com/joshyorko/actions.git "$sdk_src"
 git -C "$sdk_src" sparse-checkout set work-items
-git -C "$sdk_src" checkout --detach 23fd69ae49c8aa5cc40988d333de663acf434e2f
+git -C "$sdk_src" checkout --detach 94e9831c63b12464c6cf1443a0f81a1f487f1663
 "$sdk_python" - <<'PY'
 from importlib.metadata import version
+from actions.work_items import ClaimRejected
 from actions.work_items.recovery import open_recovery_queue
 from actions.work_items.reconciliation import reconcile_page
 
-assert version("actions-work-items") == "0.6.0"
-print(open_recovery_queue.__module__, reconcile_page.__module__)
+assert version("actions-work-items") == "0.6.1"
+print(ClaimRejected.__module__, open_recovery_queue.__module__, reconcile_page.__module__)
 PY
 "$sdk_python" "$sdk_src/work-items/examples/recover_operation.py"
 "$sdk_python" -m pytest -q \
@@ -50,7 +51,7 @@ PY
   "$sdk_src/work-items/tests/work_items_tests/test_workitems_compat_api.py"
 ```
 
-Observed on Python 3.12.3: installed version `0.6.0`; published wheel SHA-256 `43bf0cbb11ae78f9e5acdc357a3702efd23b300d097e6977c1369b52adcd3a0f`. The offline example printed one expected operation, two attempts, one failed delivery followed by one acknowledged delivery, `complete=true`, `success_guard_met=true`, no missing/unexpected/stranded work, and `duplicates=0`; selected upstream tests passed: **43 passed** (26 recovery/reconciliation, 17 attachment/compatibility). Pytest emitted an upstream `pytest-asyncio` fixture-loop-scope deprecation warning. No queue service, credentials, business data, or AWS endpoint was used. The example's temporary SQLite database and receipt are deleted when it exits. The attachment tests cover safe SDK attachment handling; they do not prove an old production attachment store was migrated, so compare the recorded byte digests during any real cutover.
+Observed on Python 3.12.3: installed version `0.6.1`; published wheel SHA-256 `8cf1bfa0358ec370aad2041077aa7ef9b009925f9d5e99a5866329782ad313a9` (public `ClaimRejected` export verified). The offline example printed one expected operation, two attempts, one failed delivery followed by one acknowledged delivery, `complete=true`, `success_guard_met=true`, no missing/unexpected/stranded work, and `duplicates=0`; selected upstream tests passed: **43 passed** (26 recovery/reconciliation, 17 attachment/compatibility). Pytest emitted an upstream `pytest-asyncio` fixture-loop-scope deprecation warning. No queue service, credentials, business data, or AWS endpoint was used. The example's temporary SQLite database and receipt are deleted when it exits. The attachment tests cover safe SDK attachment handling; they do not prove an old production attachment store was migrated, so compare the recorded byte digests during any real cutover.
 
 ## Cutover acceptance
 
@@ -64,7 +65,7 @@ Require all of these checks before enabling native recovery for a queue:
 
 ## Service and DocumentDB qualification boundaries
 
-The offline run covers local SQLite recovery and ordinary compatibility paths. The [tagged release CI](https://github.com/joshyorko/actions/actions/runs/47934775399) ran the service and Floci gates on the same wheel digest. The service gate creates disposable Redis, MongoDB replica-set, and PostgreSQL fixtures for cross-client, crash, and restart checks. The Floci gate checks local provisioning and standalone MongoDB's refusal to enroll. Use a disposable environment with Docker and Python 3.12 with `ensurepip` to reproduce those gates.
+The offline run covers local SQLite recovery and ordinary compatibility paths. The [tagged release CI](https://github.com/joshyorko/actions/actions/runs/50507858953) ran the service and Floci gates on the same `0.6.1` wheel digest. The service gate creates disposable Redis, MongoDB replica-set, and PostgreSQL fixtures for cross-client, crash, and restart checks. The Floci gate checks local provisioning and standalone MongoDB's refusal to enroll. Use a disposable environment with Docker and Python 3.12 with `ensurepip` to reproduce those gates.
 
 ```sh
 cd "$sdk_src"
@@ -78,10 +79,10 @@ Neither MongoDB replica-set tests nor Floci qualify native AWS DocumentDB. That 
 
 ## Pinned references
 
-- [0.6.0 package and adapter support](https://github.com/joshyorko/actions/blob/actions-work-items-0.6.0/work-items/README.md)
-- [Recovery workflow, migration/rollback, backend matrix, and AWS gate](https://github.com/joshyorko/actions/blob/actions-work-items-0.6.0/work-items/docs/recovery.md)
-- [Offline recovery example](https://github.com/joshyorko/actions/blob/actions-work-items-0.6.0/work-items/examples/recover_operation.py)
-- [Recovery tests](https://github.com/joshyorko/actions/blob/actions-work-items-0.6.0/work-items/tests/work_items_tests/test_recovery.py) and [reconciliation tests](https://github.com/joshyorko/actions/blob/actions-work-items-0.6.0/work-items/tests/work_items_tests/test_reconciliation.py)
-- [Attachment tests](https://github.com/joshyorko/actions/blob/actions-work-items-0.6.0/work-items/tests/work_items_tests/test_attachment_paths.py) and [classic API compatibility tests](https://github.com/joshyorko/actions/blob/actions-work-items-0.6.0/work-items/tests/work_items_tests/test_workitems_compat_api.py)
-- [Local service gate](https://github.com/joshyorko/actions/blob/actions-work-items-0.6.0/work-items/scripts/verify_recovery_services.py) and [Floci gate](https://github.com/joshyorko/actions/blob/actions-work-items-0.6.0/work-items/scripts/verify_floci_recovery.py)
+- [0.6.1 package and adapter support](https://github.com/joshyorko/actions/blob/actions-work-items-0.6.1/work-items/README.md)
+- [Recovery workflow, migration/rollback, backend matrix, and AWS gate](https://github.com/joshyorko/actions/blob/actions-work-items-0.6.1/work-items/docs/recovery.md)
+- [Offline recovery example](https://github.com/joshyorko/actions/blob/actions-work-items-0.6.1/work-items/examples/recover_operation.py)
+- [Recovery tests](https://github.com/joshyorko/actions/blob/actions-work-items-0.6.1/work-items/tests/work_items_tests/test_recovery.py) and [reconciliation tests](https://github.com/joshyorko/actions/blob/actions-work-items-0.6.1/work-items/tests/work_items_tests/test_reconciliation.py)
+- [Attachment tests](https://github.com/joshyorko/actions/blob/actions-work-items-0.6.1/work-items/tests/work_items_tests/test_attachment_paths.py) and [classic API compatibility tests](https://github.com/joshyorko/actions/blob/actions-work-items-0.6.1/work-items/tests/work_items_tests/test_workitems_compat_api.py)
+- [Local service gate](https://github.com/joshyorko/actions/blob/actions-work-items-0.6.1/work-items/scripts/verify_recovery_services.py) and [Floci gate](https://github.com/joshyorko/actions/blob/actions-work-items-0.6.1/work-items/scripts/verify_floci_recovery.py)
 - [AWS DocumentDB transaction constraints](https://docs.aws.amazon.com/documentdb/latest/developerguide/transactions.html) and [functional differences](https://docs.aws.amazon.com/documentdb/latest/developerguide/functional-differences.html)

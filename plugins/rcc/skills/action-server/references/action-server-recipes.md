@@ -41,7 +41,7 @@ dependencies:
     - python=3.12.11
     - uv=0.11.8
   pypi:
-    - actions-core=1.1.1
+    - actions-core=1.1.2
     - actions-http-helper=1.0.3
     - requests=2.32.5
     - pydantic=2.11.7
@@ -233,12 +233,28 @@ def call_google(
 ```
 
 Local examples may read `.env` values for development, but new package guidance should prefer `Secret`/`OAuth2Secret` and exclude `.env` from packaging.
-MCP-style clients can pass secrets by environment variable or header, for example `MY_SECRET` or `X-My-Secret`. OAuth setup commands worth knowing:
+MCP-style clients can pass secrets by environment variable or header, for example `MY_SECRET` or `X-My-Secret`.
+
+## Authentication, Login, And OAuth2
+
+Verified against Actions Runtime 1.4.0 CLI and source:
+
+- **Control Room compatibility login (`cloud`)**: `action-server cloud login --access-credentials <token> --hostname <url>` stores encrypted credentials in `$ACTIONS_HOME/action-server/action_server_storage.json` using a mode-`0600` key at `$ACTIONS_HOME/action-server/.storage.key`. Community Runtime selects no default hosted vendor: `action-server cloud verify-login --json` fails closed (exit `1`) until an explicit hostname has been stored with `cloud login`.
+- **OAuth2 (`oauth2` / `--oauth2-settings`)**: Community Runtime ships no hosted OAuth app registrations (`mode: actions` fails closed; configure your own registered app with `mode: custom`). Generate or inspect the private YAML settings path with:
 
 ```bash
-action-server start --oauth2-settings oauth2-settings.json
-action-server oauth2 user-config-path
+action-server oauth2 user-config-path --json
+action-server start --oauth2-settings /path/to/private-oauth2.yaml
 ```
+
+- **Runtime 1.4.0 OAuth2 and exposure guards**: Keep `--oauth2-settings` (and `ACTION_SERVER_OAUTH2_SETTINGS`) outside source control and outside the Action package root; Runtime 1.4.0 rejects OAuth2 settings files located inside the package root (N3 boundary guard). On exposed MCP endpoints, interactive browser `OAuth2Secret` credentials are not inherited and fail fast unless outbound credentials are configured via Runtime secret scopes (N1.9 guard).
+- **Browser session vs Bearer API key**: When `--api-key` is configured, `/browser-session` issues an HttpOnly SameSite=Strict cookie for the Cockpit UI only. `/mcp` remains Bearer-token authenticated, and signing into the Runtime UI does not complete provider OAuth or authorize protected OAuth status/logout/reference routes.
+- **Offline local grants (`authorize-local` / `providers-local`)**: Stop the Runtime first, inspect the strict JSON request contract with `action-server authorize-local --schema` or `action-server providers-local --schema`, and preview with `--dry-run` before mutating local SQLite state.
+
+## Logging And Run Diagnostics
+
+- **Runtime logs**: Server logs write to `<datadir>/server_log.txt` via a rotating file handler (`1_000_000` bytes, 3 backups). Pass `-v`/`--verbose` for DEBUG logs; Runtime redacts `--api-key` and `--database-url` CLI arguments and filters transport credentials (`TransportCredentialFilter`).
+- **Action run artifacts**: Each action run writes `__action_server_output.txt`, `__action_server_inputs.json`, `__action_server_result.json`, `log.html`, and `output.robolog` under `<datadir>/artifacts/<run_id>` (accessible via authenticated `/api/runs/{run_id}/artifacts` and Cockpit `/artifacts/<runId>` links in 1.4.0). Customize `robocorp.log` filters with `[tool.robocorp.log]` in `pyproject.toml`.
 
 ## Tests And Dev Tasks
 
@@ -295,7 +311,7 @@ When an action package launches RCC robots or other local processes:
 
 ## Work Items In Actions
 
-For ordinary producer/consumer use with the Runtime 1.2.0 community workflow template, use these package pins.
+For ordinary producer/consumer use with Actions Runtime 1.4.0, use these package pins.
 
 ```yaml
 dependencies:
@@ -303,9 +319,9 @@ dependencies:
     - python=3.12.11
     - uv=0.11.8
   pypi:
-    - actions-core=1.1.1
+    - actions-core=1.1.2
     - actions-http-helper=1.0.3
-    - actions-work-items=0.5.0
+    - actions-work-items=0.6.1
 ```
 
 ```python
@@ -316,6 +332,6 @@ for item in inputs:
         outputs.create({"processed": True, "source": item.payload})
 ```
 
-For new eligible standalone recovery queues, use the [0.6.0 wheel and synthetic recipe](../../rcc-workitems/references/recovery-validation.md). Check the [published Runtime dependency range](native-capabilities.md#work-items-recovery-compatibility) before adopting managed recovery. Preserve existing `robocorp.workitems` and `robocorp-adapters-custom` contracts when they are the selected runtime or adapter.
+For new eligible standalone recovery queues, use the [0.6.1 wheel and synthetic recipe](../../rcc-workitems/references/recovery-validation.md). Check the [published Runtime dependency range](native-capabilities.md#work-items-recovery-compatibility) before adopting managed recovery. Preserve existing `robocorp.workitems` and `robocorp-adapters-custom` contracts when they are the selected runtime or adapter.
 
 The community `workflow-producer-consumer` template stores its default SQLite queue under `ACTION_SERVER_DATADIR` by setting `RC_WORKITEM_DB_PATH`. Its `/api/work-items` UI/API path is SQLite/datadir-specific in the reviewed community branch; do not present it as a generic Redis/DocumentDB control plane.
