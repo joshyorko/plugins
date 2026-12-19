@@ -18,6 +18,7 @@ This document records the authoritative version pins, upstream commit/release pr
 | **Actions Runtime (Baseline Comparison)** | `joshyorko/actions` | `actions-runtime-1.1.0` | `ced70e0879f93054f8a56a067b584c4c31fc3cb3` | `43292401637` | Baseline release for `1.1.0` → `1.1.1` comparison (`#107` / `#108` / `#109`). |
 | **Actions Core Library** | `joshyorko/actions` (`actions-core` PyPI) | `1.1.2` | `23fd69ae49c8aa5cc40988d333de663acf434e2f` | `actions-core-1.1.2` | Decorators (`@action`, `@tool`, `@resource`, `@prompt`), `Response`, `ActionError`, `Secret`. |
 | **Actions Work Items Library** | `joshyorko/actions` (`actions-work-items` PyPI) | `0.6.1` | `94e9831c63b12464c6cf1443a0f81a1f487f1663` | `50507858953` | Producer/consumer work-item queues (`inputs`, `outputs`, `seed_input`, SQLite/File adapters, native recovery, `#391` DocumentDB orphan recovery fix, public `ClaimRejected`). |
+| **Actions Robot Utils (Optional)** | `joshyorko/actions` (`actions-robot-utils` PyPI) | `0.1.0` | `5a5d28817e449421949dc4bf855a994693c860af` | `50515357442` | Optional robot helpers (`RobotLog`, `Redactor`, `ProgressTracker`, `runtime_logging`, optional `[work-items]` extra requiring `actions-work-items>=0.6.0,<0.7.0`). Not required by the bootstrapper or Runtime. |
 | **RCC Embedded in Actions Runtime 1.2.x–1.4.x** | `joshyorko/rcc` | `v18.20.0` | `734a6ed24b603ab1c32ee9246e17f04686216f31` | Official release `v18.20.0` | Pinned inside `actions/server/_download_rcc.py` (`RCC_VERSION = "18.20.0"`) for Action package holotree builds (`ACTIONS_HOME` / `ROBOTS_HOME`). |
 | **RCC Standalone CLI (Host Installed)** | `joshyorko/rcc` | `v18.19.11` | `f8ef6ff4f73a90ca303a4bb113bc406d3c74a448` | Official release `v18.19.11` | Standalone `rcc` CLI used for direct robot holotree & task execution (`ROBOCORP_HOME`). |
 
@@ -66,6 +67,8 @@ Before executing `action-server` or `rcc`, `plugins/rcc` verifies the binary's S
 | `actions-core` | `1.1.2` | `actions_core-1.1.2.tar.gz` | `79e0ba44a593b960e76bfb33fbecd4aede7062d21908a5db0c7a6661566fa84f` |
 | `actions-work-items` | `0.6.1` | `actions_work_items-0.6.1-py3-none-any.whl` | `8cf1bfa0358ec370aad2041077aa7ef9b009925f9d5e99a5866329782ad313a9` |
 | `actions-work-items` | `0.6.1` | `actions_work_items-0.6.1.tar.gz` | `d03552f47c528d4a129fe814f7c1b18a740ef48627fe60c690dc2c3ddbeeb480` |
+| `actions-robot-utils` | `0.1.0` | `actions_robot_utils-0.1.0-py3-none-any.whl` | `69d4312f06583e33d66563ed27bc2c9997a86519e6e2918a71d155b79bbd8447` |
+| `actions-robot-utils` | `0.1.0` | `actions_robot_utils-0.1.0.tar.gz` | `3b1a07e496eae71f036425a41f4822d17b804ddddf035cb4c53933b6fbf8233f` |
 | `actions-runtime` | `1.1.1` | `actions_runtime-1.1.1-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl` | `9e6dbe3508437de8eb6c0996523af3fc3e86b832833b55735c1eb0601d2bec16` |
 | `actions-runtime` | `1.1.1` | `actions_runtime-1.1.1-cp313-cp313-manylinux_2_17_x86_64.manylinux2014_x86_64.whl` | `b1561427be68b1bade7646c0a0aa952807b21061b4d831a0819e3e8671a3db6b` |
 | `actions-runtime` | `1.1.1` | `actions_runtime-1.1.1-cp312-cp312-win_amd64.whl` | `42f0c3392241d3beb7e1b2db680d11fe3a998624d2d493f3ee6f38c67305ea12` |
@@ -76,7 +79,7 @@ Before executing `action-server` or `rcc`, `plugins/rcc` verifies the binary's S
 | `actions-work-items` | `0.5.0` | `actions_work_items-0.5.0-py3-none-any.whl` | `0aaea32c8e3b9f25a1de40083909d684418e8b4288fd504383233f53b95dcbb4` |
 | `actions-work-items` | `0.5.0` | `actions_work_items-0.5.0.tar.gz` | `957366932bfc9adef1808b95a84d3cf0c3a1ba68e1db3ba5c77f9d34ceb983f9` |
 
-Note: `actions-robot-utils 0.1.0` is present in `joshyorko/actions` source (`robot-utils/` at `94e9831c63b12464c6cf1443a0f81a1f487f1663`) but is not yet published on PyPI (publisher PR `joshyorko/actions#398` pending). Do not pin it as a required PyPI dependency until published.
+Note: [`actions-robot-utils==0.1.0`](https://pypi.org/project/actions-robot-utils/0.1.0/) (tag [`actions-robot-utils-0.1.0`](https://github.com/joshyorko/actions/tree/actions-robot-utils-0.1.0), run [`50515357442`](https://github.com/joshyorko/actions/actions/runs/50515357442)) is published on PyPI as an optional package (`robocorp-log>=3.1.7,<4`, optional `[work-items]` extra requiring `actions-work-items>=0.6.0,<0.7.0`, verified locally with `actions-work-items==0.6.1`). It is not required by the bootstrapper or Actions Runtime.
 
 ### 1.5 Work Items recovery release
 
