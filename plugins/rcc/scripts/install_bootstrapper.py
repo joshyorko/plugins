@@ -20,8 +20,8 @@ from urllib.parse import urlparse
 import zipfile
 from pathlib import Path, PurePosixPath
 
-PACKAGE_VERSION = "0.6.3"
-PACKAGE_SHA256 = "f39451816781b8bdbdb3710a0bf855f8fa2e3dd348174ddacd98b662c501f23f"
+PACKAGE_VERSION = "0.6.4"
+PACKAGE_SHA256 = "7098c0dc4791c4391bf1ae111fb9654c7f91001dddb67989cdf429b4bfa903be"
 RUNTIME_MANIFEST_PATH = Path(__file__).parents[1] / "bootstrapper/src/rcc_bootstrapper/runtime-manifest.json"
 RUNTIME_MANIFEST = json.loads(RUNTIME_MANIFEST_PATH.read_text(encoding="utf-8"))
 RUNTIME_VERSION = RUNTIME_MANIFEST["default_version"]
@@ -437,9 +437,28 @@ def install(
     }
 
 
+def report_selected_tools(result: dict[str, str], runtime_binary: str | None, rcc_binary: str | None) -> None:
+    from rcc_bootstrapper.policy import inspect_binary_health
+
+    for name, key, selection in (
+        ("action-server", "action_server", runtime_binary),
+        ("rcc", "rcc", rcc_binary),
+    ):
+        health = inspect_binary_health(name, explicit_path=selection or result[key])
+        if not health.available:
+            raise ValueError(f"Cannot find {name} at {selection}. Check the path or omit the override.")
+        result[key] = health.executable_path
+        result[key + "_version"] = health.version
+        result[key + "_verification_source"] = health.verification_source
+        if selection:
+            result[f"RCC_BOOTSTRAPPER_{key.upper()}_BIN"] = selection
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--home", type=Path)
+    parser.add_argument("--runtime-binary", default=os.environ.get("RCC_BOOTSTRAPPER_ACTION_SERVER_BIN"))
+    parser.add_argument("--rcc-binary", default=os.environ.get("RCC_BOOTSTRAPPER_RCC_BIN"))
     package_source = parser.add_mutually_exclusive_group()
     package_source.add_argument(
         "--package-archive",
@@ -462,17 +481,17 @@ def main() -> int:
     if args.candidate_package_sha256 is not None and args.home is None:
         parser.error("--candidate-package-sha256 requires an explicit --home")
     try:
-        print(
-            json.dumps(
-                install(
-                    args.home if args.home is not None else _default_home(),
-                    package_archive=args.package_archive,
-                    offline_artifact_dir=args.offline_artifact_dir,
-                    candidate_package_sha256=args.candidate_package_sha256,
-                ),
-                indent=2,
-            )
+        result = install(
+            args.home if args.home is not None else _default_home(),
+            package_archive=args.package_archive,
+            offline_artifact_dir=args.offline_artifact_dir,
+            candidate_package_sha256=args.candidate_package_sha256,
         )
+        # Load only the package just verified against the ZIP pin.
+        sys.dont_write_bytecode = True
+        sys.path.insert(0, str(Path(result["package_dir"]) / "src"))
+        report_selected_tools(result, args.runtime_binary, args.rcc_binary)
+        print(json.dumps(result, indent=2))
     except Exception as exc:
         print(f"setup failed: {exc}", file=sys.stderr)
         return 2

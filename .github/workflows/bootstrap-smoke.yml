@@ -37,11 +37,11 @@ jobs:
           chmod 755 "$RUNNER_TEMP/action-server"
           python3 plugins/rcc/scripts/build_bootstrapper_package.py \
             --action-server "$RUNNER_TEMP/action-server" \
-            --output "$RUNNER_TEMP/rcc-actions-bootstrapper-0.6.3.zip"
-          read -r candidate_sha256 _ < <(sha256sum "$RUNNER_TEMP/rcc-actions-bootstrapper-0.6.3.zip")
+            --output "$RUNNER_TEMP/rcc-actions-bootstrapper-0.6.4.zip"
+          read -r candidate_sha256 _ < <(sha256sum "$RUNNER_TEMP/rcc-actions-bootstrapper-0.6.4.zip")
           echo "candidate-package-sha256=$candidate_sha256" >> "$GITHUB_OUTPUT"
           python3 plugins/rcc/scripts/dogfood_bootstrapper.py \
-            --package-archive "$RUNNER_TEMP/rcc-actions-bootstrapper-0.6.3.zip" \
+            --package-archive "$RUNNER_TEMP/rcc-actions-bootstrapper-0.6.4.zip" \
             --candidate-package-sha256 "$candidate_sha256" \
             --output-receipt "$RUNNER_TEMP/rcc-bootstrapper-linux-install.json" \
             > "$RUNNER_TEMP/rcc-bootstrapper-linux-install.log"
@@ -59,8 +59,8 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: rcc-bootstrapper-candidate-0.6.3
-          path: ${{ runner.temp }}/rcc-actions-bootstrapper-0.6.3.zip
+          name: rcc-bootstrapper-candidate-0.6.4
+          path: ${{ runner.temp }}/rcc-actions-bootstrapper-0.6.4.zip
           if-no-files-found: error
 
       - name: Lint shell entrypoints
@@ -123,7 +123,7 @@ jobs:
 
       - uses: actions/download-artifact@v4
         with:
-          name: rcc-bootstrapper-candidate-0.6.3
+          name: rcc-bootstrapper-candidate-0.6.4
           path: ${{ runner.temp }}
 
       - name: Install validation dependencies
@@ -137,7 +137,7 @@ jobs:
           CANDIDATE_PACKAGE_SHA256: ${{ needs.validate-linux.outputs.candidate-package-sha256 }}
         run: |
           python plugins/rcc/scripts/dogfood_bootstrapper.py `
-            --package-archive "$env:RUNNER_TEMP\rcc-actions-bootstrapper-0.6.3.zip" `
+            --package-archive "$env:RUNNER_TEMP\rcc-actions-bootstrapper-0.6.4.zip" `
             --candidate-package-sha256 "$env:CANDIDATE_PACKAGE_SHA256" `
             --output-receipt "$env:RUNNER_TEMP\rcc-bootstrapper-windows-install.json" `
             > "$env:RUNNER_TEMP\rcc-bootstrapper-windows-install.log"

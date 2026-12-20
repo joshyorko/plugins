@@ -40,7 +40,7 @@ We **do not** build a custom Python MCP server or stdio wrapper around `rcc` and
 
 1. **Installation & Mandatory Fail-Closed Binary Verification**:
    - [`plugins/rcc/scripts/bootstrapper_runtime.py`](file:///home/kdlocpanda/plugins/plugins/rcc/scripts/bootstrapper_runtime.py) manages the local runtime lifecycle (`doctor`, `start`, `serve`, `stop`, `status`, `backup`, `restore`, `mcp-smoke`, and optional Linux `systemd-install` / `systemd-uninstall`).
-   - **Fail-Closed Checksum Enforcement Before Execution**: Before executing `action-server` or `rcc`, both the runtime launcher and the bootstrapper core (`policy.py`) compute the binary's SHA-256 digest and compare it against the pinned release matrix ([`capability-and-version-matrix.md`](file:///home/kdlocpanda/plugins/plugins/rcc/docs/capability-and-version-matrix.md)). Any binary whose SHA-256 digest does not match an approved pinned release digest **fails closed before subprocess launch** (`PolicyViolationError("untrusted_binary_digest", ...)`).
+   - **Fail-closed checksum enforcement**. The launcher and bootstrapper identify native tools by SHA-256 before execution. Managed downloads require exact pins. For external tools, see [release verification and offline recovery](dogfood-and-upgrade-guide.md#native-tool-upgrades).
 2. **External Per-User Datadir**:
    - Runtime state is stored **outside** the git checkout in a per-user state directory so plugin upgrades never clobber runtime state or dirty the repository:
      - Linux: `${XDG_DATA_HOME:-~/.local/share}/rcc-bootstrapper/runtime`

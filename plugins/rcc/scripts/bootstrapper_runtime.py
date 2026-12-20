@@ -91,7 +91,6 @@ from rcc_bootstrapper.policy import (  # noqa: E402
     inspect_binary_health,
     redact_secrets,
     validate_safe_identifier,
-    verify_binary_before_execution,
 )
 
 INSTANCE_METADATA_FILENAME = "bootstrapper-instance.json"
@@ -480,6 +479,16 @@ class McpHttpClient:
             raise RuntimeError(f"MCP HTTP {exc.code} on {method}: {err_body}") from exc
 
 
+def _selected_binary(name, path, **options):
+    health = inspect_binary_health(name, explicit_path=path, **options)
+    if not health.available:
+        raise PolicyViolationError(
+            name.replace("-", "_") + "_binary_missing",
+            f"Cannot find {name} ({path or 'configured selection or PATH'}). Check the path or run install_bootstrapper.py.",
+        )
+    return health
+
+
 def _prepare_runtime_launch(
     *,
     datadir: Path,
@@ -559,15 +568,10 @@ def _prepare_runtime_launch(
             "Refusing to kill, reconfigure, or implicitly attach to a foreign listener.",
         )
 
-    # Do not need host-installed tools to report an occupied listener, but always
-    # verify both pinned binaries before starting the owned Runtime process.
-    verified_as, as_sha256 = verify_binary_before_execution(
-        "action-server",
-        runtime_binary,
-        expected_sha256=expected_runtime_sha256,
-    )
-    verified_rcc, rcc_sha256 = verify_binary_before_execution("rcc", rcc_binary)
-    as_health = inspect_binary_health("action-server", explicit_path=verified_as)
+    as_health = _selected_binary("action-server", runtime_binary, expected_sha256=expected_runtime_sha256)
+    rcc_health = _selected_binary("rcc", rcc_binary)
+    verified_as = Path(as_health.executable_path)
+    verified_rcc = Path(rcc_health.executable_path)
 
     # Check if server-info.json from a previous runtime version exists -> automatic coordinated SQLite backup
     server_info_file = datadir / "server-info.json"
@@ -637,10 +641,13 @@ def _prepare_runtime_launch(
         "roots": roots,
         "trusted_project_roots": trusted_project_roots,
         "verified_as": verified_as,
-        "as_sha256": as_sha256,
+        "as_sha256": as_health.sha256,
+        "runtime_verification_source": as_health.verification_source,
         "as_version": as_health.version,
         "verified_rcc": verified_rcc,
-        "rcc_sha256": rcc_sha256,
+        "rcc_sha256": rcc_health.sha256,
+        "rcc_version": rcc_health.version,
+        "rcc_verification_source": rcc_health.verification_source,
         "resolved_api_key": resolved_api_key,
         "auto_backup": auto_backup,
         "env": env,
@@ -665,6 +672,9 @@ def _build_instance_metadata(launch: dict[str, Any], pid: int) -> dict[str, Any]
         "trusted_project_roots": [str(r) for r in launch["trusted_project_roots"]],
         "runtime_binary": str(launch["verified_as"]),
         "runtime_version": launch["as_version"],
+        "runtime_verification_source": launch["runtime_verification_source"],
+        "rcc_version": launch["rcc_version"],
+        "rcc_verification_source": launch["rcc_verification_source"],
         "runtime_sha256": launch["as_sha256"],
         "rcc_binary": str(launch["verified_rcc"]),
         "rcc_sha256": launch["rcc_sha256"],
@@ -1040,10 +1050,16 @@ def render_systemd_unit(
         argv.extend(["--approved-root", root])
     for root in resolved_trusted:
         argv.extend(["--trusted-root", root])
-    if runtime_binary:
-        argv.extend(["--runtime-binary", str(Path(runtime_binary).expanduser().resolve())])
-    if rcc_binary:
-        argv.extend(["--rcc-binary", str(Path(rcc_binary).expanduser().resolve())])
+    # Keep stable symlinks in the unit. Resolve their targets only at service start.
+    for flag, selection in (
+        ("--runtime-binary", runtime_binary or os.environ.get("RCC_BOOTSTRAPPER_ACTION_SERVER_BIN")),
+        ("--rcc-binary", rcc_binary or os.environ.get("RCC_BOOTSTRAPPER_RCC_BIN")),
+    ):
+        if selection:
+            path = Path(selection).expanduser()
+            if not path.is_file() and path.parent == Path("."):
+                path = Path(shutil.which(str(selection)) or path)
+            argv.extend([flag, str(path.absolute())])
 
     exec_start = " ".join(_systemd_quote_arg(arg) for arg in argv)
     env_line = f"EnvironmentFile=-{_systemd_quote_unit_path(resolved_env_file)}"
@@ -1554,10 +1570,8 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         if args.command == "doctor":
-            as_health = inspect_binary_health("action-server", explicit_path=args.runtime_binary, pinned_version=DEFAULT_RUNTIME_VERSION)
-            rcc_health = inspect_binary_health("rcc", explicit_path=args.rcc_binary, pinned_version="18.19.11")
-            verify_binary_before_execution("action-server", args.runtime_binary)
-            verify_binary_before_execution("rcc", args.rcc_binary)
+            as_health = _selected_binary("action-server", args.runtime_binary, pinned_version=DEFAULT_RUNTIME_VERSION)
+            rcc_health = _selected_binary("rcc", args.rcc_binary, pinned_version="18.19.11")
             out = {
                 "status": "ok",
                 "fail_closed_sha256_verified": True,

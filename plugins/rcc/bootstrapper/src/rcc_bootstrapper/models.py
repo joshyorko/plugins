@@ -56,6 +56,7 @@ class BinaryHealth(BaseModel):
     sha256: str | None = None
     pinned_version: str | None = None
     digest_verified: bool = False
+    verification_source: str | None = None
 
 
 class DiscoverReport(BaseModel):

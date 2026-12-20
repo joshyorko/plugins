@@ -2,7 +2,7 @@ spec-version: v2
 
 name: rcc-actions-bootstrapper
 description: Bundled MCP and Actions Runtime bootstrapper for scaffolding, validating, running, and inspecting Action packages and RCC robots.
-version: 0.6.3
+version: 0.6.4
 
 dependencies:
   conda-forge:

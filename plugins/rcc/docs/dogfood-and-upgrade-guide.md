@@ -6,7 +6,7 @@ For robot package-provider migrations, use the [provider decision tree](../skill
 
 ## 0. Install from the Plugin Release (stdlib Python only)
 
-The release workflow builds a compressed Action package generated from `plugins/rcc/bootstrapper/` and attaches it as `rcc-actions-bootstrapper-0.6.3.zip` when `v0.6.3` is published. That release has not been published from this branch, so its live package URL is not available yet. After publication, install the package and pinned native tools on Linux x86-64 or Windows AMD64 with Python's standard library only:
+The release workflow builds a compressed Action package generated from `plugins/rcc/bootstrapper/` and attaches it as `rcc-actions-bootstrapper-0.6.4.zip` when `v0.6.4` is published. That release has not been published from this branch, so its live package URL is not available yet. After publication, install the package and pinned native tools on Linux x86-64 or Windows AMD64 with Python's standard library only:
 
 ```bash
 python3 plugins/rcc/scripts/install_bootstrapper.py
@@ -19,9 +19,9 @@ Before the release asset exists, build the package ZIP from canonical source wit
 ```bash
 uv run --no-project --python 3.11 python plugins/rcc/scripts/build_bootstrapper_package.py \
   --action-server /path/to/actions-runtime-1.4.0-linux64 \
-  --output /tmp/rcc-actions-bootstrapper-0.6.3.zip
+  --output /tmp/rcc-actions-bootstrapper-0.6.4.zip
 python3 plugins/rcc/scripts/dogfood_bootstrapper.py \
-  --package-archive /tmp/rcc-actions-bootstrapper-0.6.3.zip \
+  --package-archive /tmp/rcc-actions-bootstrapper-0.6.4.zip \
   --output-receipt /tmp/rcc-bootstrapper-dogfood.json
 ```
 
@@ -35,6 +35,22 @@ python3 plugins/rcc/scripts/bootstrapper_runtime.py start \
 ```
 
 Use `py -3 ...` in PowerShell. Add `--trusted-root` only for a directory whose code the operator has reviewed. The package and setup support Linux x86-64 and Windows AMD64; other platforms fail before setup writes or downloads anything. Windows execution remains **NOT QUALIFIED** until its native Action Server MCP path passes CI/live dogfood.
+
+### Native tool upgrades
+
+Setup always installs the exact managed pair for offline use. Selection is independent for each tool. Command-line overrides take precedence over environment variables, then the managed installation, PATH and common install locations. To track Homebrew upgrades even with managed tools installed, use stable links.
+
+```sh
+export RCC_BOOTSTRAPPER_RCC_BIN="$(command -v rcc)"
+export RCC_BOOTSTRAPPER_ACTION_SERVER_BIN="$(command -v action-server)"
+python3 plugins/rcc/scripts/bootstrapper_runtime.py doctor
+```
+
+Setup, Doctor, start, serve and service installation accept `--rcc-binary` and `--runtime-binary`. Setup reports the selections for that invocation. Keep the exports for later commands. Newly generated user units preserve explicit symlinks and verify their targets on every start. If an older unit hardcoded a removed Caskroom version, regenerate the unit with the stable links and reload the user manager once.
+
+For an external binary outside the bundled pins, the bootstrapper checks GitHub release asset SHA-256 metadata over HTTPS for `joshyorko/rcc` or `joshyorko/actions`. The platform asset and stable release tag must match. Supported ranges are RCC 18.19.8 through 18.x and Actions Runtime 1.1.0 through 1.x. A version directory selects an exact tag lookup. Other paths use the latest 100 repository releases. Doctor reports the verified version and source without executing the binary.
+
+A new process refreshes external metadata. If GitHub is unavailable, rate limited or lacks the digest, verification stops. Remove the overrides to use an installed managed pair offline, or select the exact bundled assets explicitly. A caller-supplied checksum only adds a constraint.
 
 ---
 
@@ -134,7 +150,7 @@ Run the dogfood suite:
 
 ```bash
 python3 plugins/rcc/scripts/dogfood_bootstrapper.py \
-  --package-archive dist/rcc-actions-bootstrapper-0.6.3.zip \
+  --package-archive dist/rcc-actions-bootstrapper-0.6.4.zip \
   --output-receipt /tmp/rcc-bootstrapper-dogfood-1.4.0.json
 ```
 
