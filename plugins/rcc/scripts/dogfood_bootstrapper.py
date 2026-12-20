@@ -145,6 +145,10 @@ def run_dogfood_suite(
         install_home = tmp_root / "installed-home"
         if package_archive or offline_artifact_dir:
             command = [sys.executable, "-S", str(SCRIPT_DIR / "install_bootstrapper.py"), "--home", str(install_home)]
+            if runtime_binary:
+                command.extend(["--runtime-binary", str(runtime_binary)])
+            if rcc_binary:
+                command.extend(["--rcc-binary", str(rcc_binary)])
             if package_archive:
                 command.extend(["--package-archive", str(package_archive.expanduser().resolve())])
             if offline_artifact_dir:
@@ -206,9 +210,6 @@ def run_dogfood_suite(
             expected_package_sha256=candidate_package_sha256,
             startup_timeout=300.0 if sys.platform == "win32" else 90.0,
         )
-        assert started["instance"]["runtime_version"] == RUNTIME_VERSION, (
-            f"installed runtime {started['instance']['runtime_version']} does not match pinned {RUNTIME_VERSION}"
-        )
         mcp_url = f"http://127.0.0.1:{port}/mcp"
         base_url = f"http://127.0.0.1:{port}"
 
@@ -236,6 +237,13 @@ def run_dogfood_suite(
             )
             discovery = _extract_tool_json(discovery_response)
             discovery_report = discovery.get("result", discovery)
+            for tool, prefix, key in (("action-server", "runtime", "action_server"), ("rcc", "rcc", "rcc")):
+                binary = discovery_report["binaries"][tool]
+                assert binary["digest_verified"] and binary["verification_source"]
+                assert binary["sha256"] == started["instance"][prefix + "_sha256"]
+                assert binary["version"] == started["instance"][prefix + "_version"]
+                if installation:
+                    assert binary["version"] == installation[key + "_version"]
             pinned_runtime = discovery_report["binaries"]["action-server"]["pinned_version"]
             assert pinned_runtime == RUNTIME_VERSION, (
                 f"discovery reports Runtime {pinned_runtime}; installer pins {RUNTIME_VERSION}"

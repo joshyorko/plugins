@@ -9,7 +9,8 @@ import platform
 import re
 import shutil
 import stat
-import subprocess
+import urllib.request
+from functools import lru_cache
 import sys
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -85,6 +86,7 @@ except ModuleNotFoundError as exc:
         sha256: str | None = None
         pinned_version: str | None = None
         digest_verified: bool = False
+        verification_source: str | None = None
 
         def model_dump(self) -> dict[str, object]:
             return asdict(self)
@@ -383,51 +385,106 @@ def resolve_binary(name: str, explicit_path: str | Path | None = None) -> Path |
     return None
 
 
+# Stable releases in the same major line. Older qualified builds stay usable offline.
+_RELEASES = {
+    "rcc": ("rcc", "v", (18, 19, 8)),
+    "action-server": ("actions", "actions-runtime-", (1, 1, 0)),
+}
+
+
+def _platform_suffix() -> str:
+    machine = platform.machine().lower()
+    if machine in {"amd64", "x86_64"}:
+        if sys.platform == "win32":
+            return "windows64.exe"
+        if sys.platform == "linux":
+            return "linux64"
+    if sys.platform == "linux" and machine in {"arm64", "aarch64"}:
+        return "linuxarm64"
+    raise PolicyViolationError("unsupported_platform", f"No verified artifacts for {sys.platform}/{machine}.")
+
+
+def _fetch_releases(repo: str, endpoint: str) -> list:
+    url = f"https://api.github.com/repos/joshyorko/{repo}/releases{endpoint}"
+    with urllib.request.urlopen(url, timeout=8) as response:
+        if response.geturl() != url:
+            raise ValueError("unexpected release metadata redirect")
+        data = json.load(response)
+    return data if isinstance(data, list) else [data]
+
+
+@lru_cache(maxsize=64)
+def _release_identity(name: str, digest: str, suffix: str, hint: str | None) -> tuple[str, str]:
+    repo, prefix, minimum = _RELEASES[name]
+    stem = "rcc-" if name == "rcc" else "actions-runtime-"
+    for key, pinned in PINNED_SHA256_BY_ARTIFACT.items():
+        if pinned == digest and key.startswith(stem) and key.endswith("-" + suffix):
+            return key.removeprefix(stem).removesuffix("-" + suffix), "bundled:" + key
+
+    # A Homebrew directory is only a lookup hint. Never run a version probe.
+    endpoint = f"/tags/{prefix}{hint}" if hint else "?per_page=100"
+    for release in _fetch_releases(repo, endpoint):
+        if not isinstance(release, dict) or release.get("draft") is not False or release.get("prerelease") is not False:
+            continue
+        tag = release.get("tag_name")
+        if not isinstance(tag, str) or not tag.startswith(prefix):
+            continue
+        version = tag[len(prefix):]
+        if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version) or (hint and hint != version):
+            continue
+        asset = "rcc-" + suffix if name == "rcc" else f"{stem}{version}-{suffix}"
+        assets = release.get("assets")
+        if not isinstance(assets, list) or not any(
+            isinstance(a, dict) and a.get("name") == asset and a.get("digest") == "sha256:" + digest
+            for a in assets
+        ):
+            continue
+        numbers = tuple(map(int, version.split(".")))
+        if numbers < minimum or numbers[0] != minimum[0]:
+            raise PolicyViolationError(
+                "unsupported_release",
+                f"Unsupported {name} {version}. Select a stable release >= {'.'.join(map(str, minimum))} "
+                f"and < {minimum[0]+1}.0.0 or use the managed tools.",
+            )
+        return version, f"https://github.com/joshyorko/{repo}/releases/tag/{tag}#{asset}"
+    raise ValueError("no matching stable release asset")
+
+
 def inspect_binary_health(
     name: str,
     *,
     explicit_path: str | Path | None = None,
     pinned_version: str | None = None,
+    expected_sha256: str | None = None,
 ) -> BinaryHealth:
-    """Inspect version and SHA-256 digest of action-server or rcc."""
+    """Identify the selected file by its bytes, without executing it."""
     resolved = resolve_binary(name, explicit_path)
     if not resolved or not resolved.is_file():
-        return BinaryHealth(
-            name=name,
-            available=False,
-            pinned_version=pinned_version,
-        )
+        return BinaryHealth(name=name, available=False, pinned_version=pinned_version)
 
     digest = sha256_file(resolved)
-    version_str: str | None = None
+    directory = resolved.parent.name
+    hint = directory if re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", directory) else None
     try:
-        cmd = [str(resolved), "version"]
-        proc = subprocess.run(
-            cmd,
-            capture_output=True,
-            text=True,
-            timeout=10,
-            check=False,
-        )
-        raw_out = (proc.stdout or proc.stderr or "").strip()
-        if not raw_out and name == "rcc":
-            proc2 = subprocess.run([str(resolved), "--version"], capture_output=True, text=True, timeout=10, check=False)
-            raw_out = (proc2.stdout or proc2.stderr or "").strip()
-        if raw_out:
-            first_line = raw_out.splitlines()[0].strip()
-            version_str = first_line
-    except Exception:
-        version_str = None
-
-    known_set = KNOWN_VALID_RUNTIME_SHA256 if name == "action-server" else KNOWN_VALID_RCC_SHA256
+        if expected_sha256 is not None and digest != expected_sha256.lower():
+            raise ValueError("explicit checksum mismatch")
+        suffix = _platform_suffix()
+        if resolved.parent == _default_home().resolve() / "versions" / __version__ / "bin":
+            key = f"rcc-18.19.11-{suffix}" if name == "rcc" else f"actions-runtime-{DEFAULT_RUNTIME_VERSION}-{suffix}"
+            if digest != PINNED_SHA256_BY_ARTIFACT.get(key):
+                raise ValueError("managed checksum mismatch")
+        version, source = _release_identity(name, digest, suffix, hint)
+    except PolicyViolationError as exc:
+        raise PolicyViolationError(exc.code, f"{resolved}: {exc}") from exc
+    except (OSError, ValueError) as exc:
+        raise PolicyViolationError(
+            "untrusted_binary_digest",
+            f"Cannot verify {name} at {resolved} (SHA-256 {digest}): {exc}. "
+            "Check GitHub release access or select a pinned binary from install_bootstrapper.py.",
+        ) from exc
     return BinaryHealth(
-        name=name,
-        available=True,
-        executable_path=str(resolved),
-        version=version_str,
-        sha256=digest,
-        pinned_version=pinned_version,
-        digest_verified=digest in known_set,
+        name=name, available=True, executable_path=str(resolved), version=version,
+        sha256=digest, pinned_version=pinned_version, digest_verified=True, verification_source=source,
     )
 
 
@@ -437,25 +494,11 @@ def verify_binary_before_execution(
     *,
     expected_sha256: str | None = None,
 ) -> tuple[Path, str]:
-    """Resolve binary and enforce fail-closed SHA-256 verification before execution.
-
-    Raises PolicyViolationError if the binary is missing or its SHA-256 digest
-    does not match the pinned release allowlist (or explicit expected_sha256).
-    """
-    resolved = resolve_binary(name, explicit_path)
-    if not resolved or not resolved.is_file():
+    health = inspect_binary_health(name, explicit_path=explicit_path, expected_sha256=expected_sha256)
+    if not health.executable_path or not health.sha256:
         raise PolicyViolationError(
             f"{name.replace('-', '_')}_binary_missing",
-            f"Required binary '{name}' was not found on PATH.",
+            f"Cannot find {name} ({explicit_path or 'configured selection or PATH'}). "
+            "Check the selected path or run install_bootstrapper.py.",
         )
-
-    actual_digest = sha256_file(resolved)
-    allowed = KNOWN_VALID_RUNTIME_SHA256 if name == "action-server" else KNOWN_VALID_RCC_SHA256
-    if actual_digest.lower() not in allowed or (
-        expected_sha256 is not None and actual_digest.lower() != expected_sha256.lower()
-    ):
-        raise PolicyViolationError(
-            "untrusted_binary_digest",
-            f"Refusing to execute '{resolved}': SHA-256 '{actual_digest}' is not in the pinned release allowlist for {name}.",
-        )
-    return resolved, actual_digest
+    return Path(health.executable_path), health.sha256

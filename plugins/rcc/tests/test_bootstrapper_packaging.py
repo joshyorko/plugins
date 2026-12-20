@@ -90,7 +90,7 @@ class PackagingTests(unittest.TestCase):
         self.assertTrue(pin[0].endswith(".exe"))
         self.assertTrue(pin[2].endswith(".exe"))
         self.assertEqual(installer.RUNTIME_VERSION, "1.4.0")
-        self.assertIn("v0.6.3/", installer.PACKAGE_URL)
+        self.assertIn("v0.6.4/", installer.PACKAGE_URL)
 
     def test_installer_runtime_pins_match_packaged_manifest(self) -> None:
         for os_name, machine, key in (("linux", "x86_64", "linux-x86_64"), ("win32", "AMD64", "windows-amd64")):
@@ -104,7 +104,7 @@ class PackagingTests(unittest.TestCase):
     def test_installer_archive_url_and_digest_are_versioned_together(self) -> None:
         self.assertEqual(
             installer.PACKAGE_URL,
-            "https://github.com/joshyorko/plugins/releases/download/v0.6.3/rcc-actions-bootstrapper-0.6.3.zip",
+            "https://github.com/joshyorko/plugins/releases/download/v0.6.4/rcc-actions-bootstrapper-0.6.4.zip",
         )
         self.assertEqual(len(installer.PACKAGE_SHA256), 64)
         self.assertGreater(installer.MAX_DOWNLOAD_BYTES, 149_715_030)
@@ -114,7 +114,7 @@ class PackagingTests(unittest.TestCase):
             root = Path(temp)
             archive_path = root / "package.zip"
             package_zip(archive_path)
-            package_dir = root / "versions" / "0.6.3" / "package"
+            package_dir = root / "versions" / "0.6.4" / "package"
             installer.extract_package(archive_path, package_dir)
             shutil.copyfile(archive_path, package_dir.parent / "package.zip")
             env = {
@@ -175,7 +175,7 @@ class PackagingTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             home = Path(temp)
             runtime_name = installer.platform_pin()[0]
-            pinned = home / "versions" / "0.6.3" / "bin" / runtime_name
+            pinned = home / "versions" / "0.6.4" / "bin" / runtime_name
             pinned.parent.mkdir(parents=True)
             pinned.write_bytes(b"pinned")
             with (
@@ -334,7 +334,7 @@ class PackagingTests(unittest.TestCase):
             ):
                 with self.assertRaisesRegex(RuntimeError, "unavailable runtime"):
                     installer.install(home, package_url="https://example.invalid/package")
-            self.assertFalse((home / "versions" / "0.6.3").exists())
+            self.assertFalse((home / "versions" / "0.6.4").exists())
             self.assertFalse(any(path.name.startswith(".setup-") for path in home.iterdir()))
 
     def test_install_is_atomic_idempotent_and_keeps_state_separate(self) -> None:
@@ -402,7 +402,7 @@ class PackagingTests(unittest.TestCase):
             self.assertEqual(installer.digest_file(versions / "package.zip"), package_sha)
             self.assertTrue((Path(first["package_dir"]) / "src/rcc_bootstrapper/bootstrapper_actions.py").is_file())
             self.assertEqual(Path(first["ROBOCORP_HOME"]), home / "state" / "robocorp")
-            self.assertFalse((home / "versions" / "0.6.3" / "state").exists())
+            self.assertFalse((home / "versions" / "0.6.4" / "state").exists())
             receipt = json.loads((versions / "install-receipt.json").read_text(encoding="utf-8"))
             self.assertEqual(receipt["package_sha256"], package_sha)
             private_dirs = [home, home / "versions", versions, home / "state", home / "state" / "robocorp"]

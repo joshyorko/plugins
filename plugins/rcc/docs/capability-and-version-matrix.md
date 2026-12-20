@@ -24,7 +24,7 @@ This document records the authoritative version pins, upstream commit/release pr
 
 ### 1.2 Standalone Binary & Release Asset SHA-256 Digests (Fail-Closed Allowlist)
 
-Before executing `action-server` or `rcc`, `plugins/rcc` verifies the binary's SHA-256 against this allowlist and fails closed on mismatch:
+These bundled checksums support offline verification. [Native tool upgrades](dogfood-and-upgrade-guide.md#native-tool-upgrades) explains how external releases are verified. Only the listed test results establish qualification.
 
 | Artifact | Version | Platform | Size (Bytes) | SHA-256 Digest | Upstream Status vs Plugin Evidence |
 | --- | --- | --- | ---: | --- | --- |

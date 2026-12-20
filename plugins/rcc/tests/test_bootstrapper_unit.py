@@ -46,6 +46,10 @@ from rcc_bootstrapper.scaffold import (  # noqa: E402
 )
 
 
+def _fake_health(path, version):
+    return SimpleNamespace(executable_path=path, version=version, sha256="a" * 64, verification_source="fixture")
+
+
 class BootstrapperUnitAndSecurityTests(unittest.TestCase):
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory(prefix="rcc-bootstrapper-unit-")
@@ -117,7 +121,8 @@ class BootstrapperUnitAndSecurityTests(unittest.TestCase):
             resolve_approved_target(symlink_path / "sub", approved_roots=[self.approved_root])
         self.assertIn(ctx4.exception.code, {"symlink_escape_rejected", "path_outside_approved_root"})
 
-    def test_fail_closed_binary_sha256_verification(self) -> None:
+    @patch("rcc_bootstrapper.policy._fetch_releases", return_value=[])
+    def test_fail_closed_binary_sha256_verification(self, _fetch) -> None:
         fake_bin = self.tmp_root / "fake-action-server"
         fake_bin.write_text("#!/bin/sh\necho fake\n", encoding="utf-8")
         fake_bin.chmod(0o755)
@@ -143,7 +148,7 @@ class BootstrapperUnitAndSecurityTests(unittest.TestCase):
         import rcc_bootstrapper.policy as policy
 
         with tempfile.TemporaryDirectory() as home:
-            binary = Path(home) / "versions" / "0.6.3" / "bin" / "actions-runtime-1.4.0-linux64"
+            binary = Path(home) / "versions" / "0.6.4" / "bin" / "actions-runtime-1.4.0-linux64"
             binary.parent.mkdir(parents=True)
             binary.write_text("runtime fixture", encoding="utf-8")
             with (
@@ -158,7 +163,7 @@ class BootstrapperUnitAndSecurityTests(unittest.TestCase):
         import rcc_bootstrapper.policy as policy
 
         with tempfile.TemporaryDirectory() as home:
-            binary = Path(home) / "versions" / "0.6.3" / "bin" / "actions-runtime-1.4.0-linuxarm64"
+            binary = Path(home) / "versions" / "0.6.4" / "bin" / "actions-runtime-1.4.0-linuxarm64"
             binary.parent.mkdir(parents=True)
             binary.write_text("runtime arm64 fixture", encoding="utf-8")
             with (
@@ -415,8 +420,9 @@ class BootstrapperUnitAndSecurityTests(unittest.TestCase):
         try:
             with (
                 patch.object(bootstrapper_runtime, "_is_port_open", return_value=False),
-                patch.object(bootstrapper_runtime, "verify_binary_before_execution", side_effect=[("/runtime", "a" * 64), ("/rcc", "b" * 64)]),
-                patch.object(bootstrapper_runtime, "inspect_binary_health", return_value=SimpleNamespace(version="1.4.0")),
+                patch.object(bootstrapper_runtime, "_selected_binary", side_effect=[
+                    _fake_health("/runtime", "1.4.0"), _fake_health("/rcc", "18.20.2"),
+                ]),
             ):
                 launch = bootstrapper_runtime._prepare_runtime_launch(
                     datadir=self.datadir,
@@ -436,7 +442,7 @@ class BootstrapperUnitAndSecurityTests(unittest.TestCase):
         old_key = os.environ.pop("RCC_BOOTSTRAPPER_API_KEY", None)
         try:
             for host in ("0.0.0.0", "192.0.2.10", "localhost", "::"):
-                with self.subTest(host=host), patch.object(bootstrapper_runtime, "verify_binary_before_execution") as verify:
+                with self.subTest(host=host), patch.object(bootstrapper_runtime, "_selected_binary") as verify:
                     with self.assertRaises(PolicyViolationError) as ctx:
                         bootstrapper_runtime._prepare_runtime_launch(
                             datadir=self.tmp_root / f"data-{host.replace(':', '_')}",
@@ -461,7 +467,7 @@ class BootstrapperUnitAndSecurityTests(unittest.TestCase):
                 "inspect_owned_instance",
                 return_value={"state": "running", "metadata": {"host": "127.0.0.1", "port": 8765, "auth_mode": "api-key"}},
             ),
-            patch.object(bootstrapper_runtime, "verify_binary_before_execution") as verify,
+            patch.object(bootstrapper_runtime, "_selected_binary") as verify,
         ):
             with self.assertRaises(PolicyViolationError) as ctx:
                 bootstrapper_runtime._prepare_runtime_launch(
@@ -587,13 +593,8 @@ class BootstrapperUnitAndSecurityTests(unittest.TestCase):
             ),
             patch.object(
                 bootstrapper_runtime,
-                "verify_binary_before_execution",
-                side_effect=[(runtime_path, "a" * 64), (rcc_path, "b" * 64)],
-            ),
-            patch.object(
-                bootstrapper_runtime,
-                "inspect_binary_health",
-                return_value=SimpleNamespace(version="1.4.0"),
+                "_selected_binary",
+                side_effect=[_fake_health(runtime_path, "1.4.0"), _fake_health(rcc_path, "18.20.2")],
             ),
             patch.object(bootstrapper_runtime, "_is_port_open", side_effect=[False, True]),
             patch.object(bootstrapper_runtime.subprocess, "Popen", return_value=process) as popen,
@@ -703,13 +704,8 @@ class BootstrapperUnitAndSecurityTests(unittest.TestCase):
         with (
             patch.object(
                 bootstrapper_runtime,
-                "verify_binary_before_execution",
-                side_effect=[(runtime_path, "a" * 64), (rcc_path, "b" * 64)],
-            ),
-            patch.object(
-                bootstrapper_runtime,
-                "inspect_binary_health",
-                return_value=SimpleNamespace(version="1.4.0"),
+                "_selected_binary",
+                side_effect=[_fake_health(runtime_path, "1.4.0"), _fake_health(rcc_path, "18.20.2")],
             ),
             patch.object(bootstrapper_runtime, "_is_port_open", return_value=False),
             patch.object(bootstrapper_runtime.subprocess, "Popen", return_value=FakeProc()) as popen,
@@ -866,6 +862,125 @@ class BootstrapperUnitAndSecurityTests(unittest.TestCase):
         with self.assertRaises(PolicyViolationError) as ctx_ctrl:
             bootstrapper_runtime._systemd_quote_arg("bad\nExecStart=/bin/sh")
         self.assertEqual(ctx_ctrl.exception.code, "invalid_service_value")
+
+
+class ReleaseSelectionTests(unittest.TestCase):
+    def setUp(self):
+        import rcc_bootstrapper.policy as policy
+
+        self.policy = policy
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.enterContext(patch.dict(os.environ, {"RCC_BOOTSTRAPPER_HOME": str(self.root)}))
+        self.enterContext(patch.object(policy, "_platform_suffix", return_value="linux64"))
+        self.fetch = self.enterContext(patch.object(policy, "_fetch_releases"))
+        self.releases = {"actions": [], "rcc": []}
+        self.fetch.side_effect = lambda repo, endpoint: self.releases[repo]
+        policy._release_identity.cache_clear()
+        self.addCleanup(policy._release_identity.cache_clear)
+
+    def artifact(self, tool, version):
+        is_rcc = tool == "rcc"
+        prefix = "v" if is_rcc else "actions-runtime-"
+        asset = "rcc-linux64" if is_rcc else prefix + version + "-linux64"
+        path = self.root / version / asset
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(tool + version)
+        path.chmod(0o755)
+        self.releases["rcc" if is_rcc else "actions"].append({
+            "tag_name": prefix + version, "draft": False, "prerelease": False,
+            "assets": [{"name": asset, "digest": "sha256:" + self.policy.sha256_file(path)}],
+        })
+        return path
+
+    @unittest.skipIf(sys.platform == "win32", "Linux user service")
+    def test_setup_and_unchanged_service_follow_independent_upgrades(self):
+        import bootstrapper_runtime as runtime
+        import install_bootstrapper as installer
+        from plugins.rcc.tests.test_bootstrapper_packaging import package_zip
+
+        artifacts = self.root / "offline"
+        artifacts.mkdir()
+        package = artifacts / installer.PACKAGE_FILENAME
+        package_zip(package)
+        managed_runtime = artifacts / "actions-runtime-1.4.0-linux64"
+        rcc = artifacts / "rcc-linux64"
+        managed_runtime.write_bytes(b"managed runtime")
+        rcc.write_bytes(b"managed rcc")
+        digest = self.policy.sha256_file
+        self.enterContext(patch.object(installer, "PACKAGE_SHA256", digest(package)))
+        self.enterContext(patch.object(installer, "platform_pin", return_value=(
+            managed_runtime.name, digest(managed_runtime), rcc.name, digest(rcc), "", "",
+        )))
+
+        links = [self.root / "action-server", self.root / "rcc"]
+        original = ("1.4.0", "18.19.11")
+        for link, version in zip(links, original):
+            link.symlink_to(self.artifact(link.name, version))
+        _, argv = runtime.render_systemd_unit(
+            datadir=self.root / "data", env_file=self.root / "service.env", approved_roots=[self.root],
+            runtime_binary=links[0], rcc_binary=links[1],
+        )
+        selections = [argv[argv.index(flag) + 1] for flag in ("--runtime-binary", "--rcc-binary")]
+        for versions in (original, ("1.4.0", "18.20.2"), ("1.5.0", "18.19.11"), ("1.5.0", "18.20.2")):
+            with self.subTest(versions=versions):
+                for link, version in zip(links, versions):
+                    link.unlink()
+                    link.symlink_to(self.artifact(link.name, version))
+                home = self.root / ("fresh-" + "-".join(versions))
+                setup = installer.install(home, offline_artifact_dir=artifacts)
+                installer.report_selected_tools(setup, *map(str, links))
+                self.assertEqual((setup["action_server_version"], setup["rcc_version"]), versions)
+                self.policy._release_identity.cache_clear()
+                with patch.object(runtime, "_is_port_open", return_value=False):
+                    launch = runtime._prepare_runtime_launch(
+                        datadir=self.root / "data", approved_roots=[self.root],
+                        runtime_binary=selections[0], rcc_binary=selections[1],
+                    )
+                self.assertEqual((launch["as_version"], launch["rcc_version"]), versions)
+                with patch.dict(os.environ, launch["env"]):
+                    for link in links:
+                        self.assertEqual(verify_binary_before_execution(link.name)[0], link.resolve())
+
+    def test_doctor_never_probes_tampered_file_even_after_success(self):
+        path = self.artifact("rcc", "18.20.2")
+        self.assertEqual(self.policy.inspect_binary_health("rcc", explicit_path=path).version, "18.20.2")
+        marker = self.root / "ran"
+        path.write_text(f"#!/bin/sh\ntouch '{marker}'\n")
+        with self.assertRaisesRegex(PolicyViolationError, "Cannot verify"):
+            self.policy.inspect_binary_health("rcc", explicit_path=path)
+        self.assertFalse(marker.exists())
+
+    def test_unsupported_release_and_wrong_asset_are_distinct(self):
+        path = self.artifact("action-server", "2.0.0")
+        with self.assertRaisesRegex(PolicyViolationError, "Unsupported action-server 2.0.0"):
+            verify_binary_before_execution("action-server", path)
+        self.releases["actions"][0]["assets"][0]["name"] = "other"
+        with self.assertRaisesRegex(PolicyViolationError, "Cannot verify"):
+            verify_binary_before_execution("action-server", path)
+
+    def test_offline_bundled_fallback_and_strict_expected_digest(self):
+        path = self.artifact("rcc", "18.19.11")
+        with patch.dict(self.policy.PINNED_SHA256_BY_ARTIFACT, {"rcc-18.19.11-linux64": self.policy.sha256_file(path)}):
+            self.assertTrue(self.policy.inspect_binary_health("rcc", explicit_path=path).verification_source.startswith("bundled:"))
+            with self.assertRaisesRegex(PolicyViolationError, "explicit checksum mismatch"):
+                verify_binary_before_execution("rcc", path, expected_sha256="0" * 64)
+        self.fetch.assert_not_called()
+
+
+    def test_unavailable_metadata_never_approves_explicit_digest(self):
+        path = self.artifact("rcc", "18.20.2")
+        self.fetch.side_effect = OSError("offline")
+        with self.assertRaisesRegex(PolicyViolationError, "offline.*pinned binary"):
+            verify_binary_before_execution("rcc", path, expected_sha256=self.policy.sha256_file(path))
+
+    def test_managed_tool_cannot_be_replaced_by_another_release(self):
+        path = self.artifact("rcc", "18.20.2")
+        managed = self.root / "versions" / self.policy.__version__ / "bin" / path.name
+        managed.parent.mkdir(parents=True)
+        path.rename(managed)
+        with self.assertRaisesRegex(PolicyViolationError, "managed checksum mismatch"):
+            verify_binary_before_execution("rcc", managed)
+        self.fetch.assert_not_called()
 
 
 if __name__ == "__main__":
