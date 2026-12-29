@@ -54,7 +54,7 @@ function transaction(repo: string, commands: readonly string[]) {
 }
 
 export async function pinCandidateProgress(project: string, runId: string, checkpoint: string, commit: string) {
-  requireCondition(/^(?:batch-[1-8]|verify-[1-3]|repair(?:-[12])?)$/.test(checkpoint) && objectId.test(commit),
+  requireCondition(/^(?:batch-[1-8]|verify-[1-3]|repair(?:-[12])?|r[1-9][0-9]*-[12]-(?:batch-[1-8]|verify))$/.test(checkpoint) && objectId.test(commit),
     "Invalid candidate checkpoint.");
   const ref = `${reviewRefs(runId).progress}/${checkpoint}`;
   try {

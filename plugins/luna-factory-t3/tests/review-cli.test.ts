@@ -57,11 +57,12 @@ function nativeRun(reviewId: string, record: Review, overrides: Record<string, u
   } });
 }
 
-for (const format of ["legacy", "current"] as const) {
-  test(`review CLI keeps ${format} completed native reviews and writes exact Git refs`, async t => {
+for (const [format, version] of [["legacy", 2], ["current", 2], ["current", 3]] as const) {
+  test(`review CLI keeps V${version} ${format} completed native reviews and writes exact Git refs`, async t => {
     const f = await fixture(format);
     t.after(async () => { await rm(f.repo, { recursive: true, force: true }); await rm(f.stubDir, { recursive: true, force: true }); });
-    await writeFile(f.response, nativeRun(f.staged.id, f.staged.record));
+    await writeFile(f.response, nativeRun(f.staged.id, f.staged.record,
+      version === 3 ? { workflow: "luna-factory-v3", version } : {}));
     const result = spawnSync(process.execPath, [cli, "keep", runId, f.staged.id], { cwd: f.repo, env: f.env, encoding: "utf8" });
     assert.equal(result.status, 0, result.stderr);
     assert.deepEqual(JSON.parse(result.stdout), {
@@ -84,6 +85,8 @@ test("review CLI rejects incomplete and mismatched native reviews before Git wri
   const head = git(f.repo, "rev-parse", "HEAD");
   const cases = [
     nativeRun(f.staged.id, f.staged.record, { status: "running" }),
+    nativeRun(f.staged.id, f.staged.record, { workflow: "luna-factory-v3" }),
+    nativeRun(f.staged.id, f.staged.record, { version: 3 }),
     nativeRun("2".repeat(40), f.staged.record),
     nativeRun(f.staged.id, { ...f.staged.record, generation: 2 }),
   ];

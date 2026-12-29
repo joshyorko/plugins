@@ -14,13 +14,70 @@ Use a T3 build with durable workflows and an authenticated provider for your sel
 
 The installer reads the workflow, helpers, policy snapshots, and skill from the same Git commit. T3 hot-loads the definitions from `${T3CODE_WORKFLOWS:-${T3CODE_HOME:-$HOME/.t3}/workflows}`. The skill goes to `~/.agents/skills/luna-factory-t3/`. For a disposable install, set `T3CODE_WORKFLOWS` and `LUNA_FACTORY_T3_SKILL_DIR` to separate directories. Start a fresh conversation to discover the installed skill.
 
-Start new runs with `$luna-factory-t3` or `t3 workflow start luna-factory`. The server selects the latest installed definition. The installer also registers the original `luna-factory` version 1 and the previous read-only `luna-factory-v2` definition for replay of their existing runs. Resume by run ID. The native T3 installation requires no Luna Factory Rust runtime.
+Start V2 with `t3 workflow start luna-factory`. V3 has its own `luna-factory-v3` name. Installing the full bundle also retains the original `luna-factory` version 1 and read-only `luna-factory-v2` for existing runs. Resume by run ID. Managed installations should pin one revision and use the installer to include the entrypoints and both helper directories. Keep provider routes and project-specific commands in the caller's payload. T3 needs no separate Luna Factory runtime.
 
-## Request a candidate
+## Adaptive V3
+
+In a fresh conversation, ask the installed skill to run a specific task. This example assumes a trusted project with the listed files and check.
+
+> $luna-factory-t3 V3. Add stable sorting to the report exporter. Preserve existing output by default. I authorize edits to src/export.mjs and test/export.test.mjs and the command node --test test/export.test.mjs. Try two approaches per round for up to four rounds. Stop after two rounds without improvement. Require independent review and leave the result staged for my decision.
+
+The CLI equivalent uses a clean named branch and a registered local project. Run from the Git root with `jq` installed. Use fresh keys for a new task. Repeat an ambiguous start with its exact key and payload.
+
+```sh
+key=export-sort-1
+payload=$(jq -n --arg project "$(pwd -P)" --arg base "$(git rev-parse HEAD)" --arg key "$key" '{
+  input: {
+    project:$project, base:$base, logicalKey:$key, generation:1, finish:"candidate",
+    objective:"Add stable sorting to the report exporter",
+    acceptance:[{id:"A1", text:"The new option preserves equal-key order and tests cover it"},
+                {id:"A2", text:"Existing output stays unchanged by default"}],
+    authorizedWritePaths:["src/export.mjs","test/export.test.mjs"],
+    checks:[{id:"unit",argv:["node","--test","test/export.test.mjs"]}]
+  },
+  strategy:{mode:"feature",candidates:2,maxRounds:4,maxNoImprovementRounds:2}
+}')
+t3 workflow start luna-factory-v3 --key "$key" --input "$payload" --json
+```
+
+Use V2 candidate inputs without `batches` or `skipSemanticReview`. The planner diagnoses each round using prior evidence, partitions the authorized paths into one to eight ordered tasks per approach and names dependencies. One or two approaches can run concurrently in isolated worktrees. Each batch must produce a nonempty change. A receiver rebuilds each contribution against its exact parent. The engine serializes measurement, stops checks at the first failure and sends qualified trees to fresh reviewers. An unknown outcome blocks selection. Every criterion must pass on the exact commit. Feature and defect ties use plan order. No run automatically keeps or publishes a change.
+
+Choose the strategy for the task. The project supplies all workloads, criteria, checks and measurement policy.
+
+- **Feature** uses the example above. Supply checks in increasing cost order.
+- **Defect** adds `"regression":{"check":"unit","exitCode":1}` with `"mode":"defect"`. The named input check must exit with the expected code (1–125) on the base, then pass on the candidate. Use a check that distinguishes the intended failure from setup errors.
+- **Performance** adds `"metric":{"check":{"id":"sample","argv":["node","bench/score.mjs"]},"direction":"min","target":20,"minimumGain":1}` with `"mode":"performance"`. Supply a distinct approved measurement command that prints one finite JSON number and nothing on stderr. Use `min` or `max`. Gains are absolute units and must be strictly positive. The same command measures the base and qualified trees. The best verified gain becomes the next starting point. Put repeated sampling, noise controls and fixed workload checks in a trusted external harness. Keep mandatory constraints in checks and criteria. A baseline already at target ends without a staged review.
+
+`input.route` selects writers. Optional `strategy.planner` and `strategy.reviewer` default to that route. Each takes one to three ordered entries such as `[{"instanceId":"codex","model":"gpt-6-luna","effort":"high"}]`. A stall advances each role one hop, capped at its last entry. A verified improvement resets the routes and stall count.
+
+| Strategy option | Behavior |
+| --- | --- |
+| `maxRounds` | Required positive integer ceiling. Each completed competition counts, including one with no winner. |
+| `maxNoImprovementRounds` | Positive consecutive stall limit, default 3. Repeated trees or failure digests can end a search earlier. Reusing a hypothesis on an unchanged incumbent blocks dispatch. |
+| `checkTimeoutMs` | Positive integer per approved command, including baseline and measurement. Default 120000, maximum 86400000. |
+| `reviewTimeoutMinutes` | Positive integer per independent review attempt. Default 20, maximum 1440. A timeout leaves the outcome unknown. |
+| `stageBestOnExit` | Default false. Set true to offer the best fully verified performance improvement on hard budget, plateau or requested stop. `termination`, `bestRound`, `score` and `targetMet` distinguish partial progress from a reached goal. Blocked runs and runs without a verified improvement cannot stage a partial result. |
+
+### Recovery, graceful stop and accounting
+
+```sh
+t3 workflow show "$run_id" --json
+root="luna-factory/v3/$run_id"
+t3 workflow store list "$root/rounds/" --json > "$HOME/rounds-$run_id.json"
+# Only when asking the run to stop after current work
+t3 workflow store set "$root/stop-after-round" true
+```
+
+Write exports outside the project so they do not dirty the source. The switch is read at admission and at the round checkpoint. An already admitted round finishes verification and selection. The store transaction records the immutable decision and updates `latest`. T3 replays journaled steps on recovery. Paused steps have two scheduled resume intervals (one and five minutes). Inspect a remaining pause and correct its cause before `t3 workflow resume "$run_id"`. A terminal result cannot be resumed this way. For a new task choose a reviewed base and fresh keys. The original branch stays unchanged.
+
+Each round records step names and requested models. Missing host telemetry stays `null`. From the plugin directory run `node eval/eval.ts usage --rounds /path/to/rounds.json`. Optionally supply `--telemetry /path/to/usage.json`, a JSON array of `{runId,step,tokens,costUsd}` objects, one per measured agent step including all host retries. Either numeric field may be null. The tool rejects duplicates, mixed runs and conflicting numbers. Incomplete totals stay unknown. Daily provider totals cannot isolate concurrent runs. The report covers checkpointed rounds only.
+
+## V2 candidate requests
+
 
 Use a registered, trusted local Git project on a clean named branch at the exact base SHA. Supply the objective, acceptance criteria, literal paths the operator authorizes, and the repository test commands (`checks`) the operator approves for this change. Candidate mode supports adding, modifying and deleting regular files, including executable files. A rename requires authorization for both paths. Symlinks, submodules, overlapping paths, and files outside the authorized set block review.
 
-The workflow verifies the rebuilt Git tree deterministically (`git.diff-check` plus any optional `predicates`) and then executes `checks` directly in a fresh detached worktree via `runApprovedChecks` (`execFile` with `shell: false`, clean-status verification before and after, timeout + `SIGKILL`, and guaranteed worktree cleanup). These checks run under the T3 workflow host process on trusted local repositories—this provides deterministic exit codes and SHA-256 digests, not hostile-code sandboxing. A real non-zero test exit fails fast straight into bounded repair without spending a verifier LLM turn.
+The workflow verifies the rebuilt Git tree deterministically (`git.diff-check` plus any optional `predicates`) and then executes `checks` directly in a fresh detached worktree via `runApprovedChecks` (`execFile` with `shell: false`, clean-status verification before and after, timeout + `SIGKILL`, and guaranteed worktree cleanup). These checks run under the T3 workflow host process on trusted local repositories—this provides deterministic exit codes and SHA-256 digests, not hostile-code sandboxing. A real non-zero exit skips semantic review and enters bounded repair. V2 collects the remaining check outcomes. V3 stops at the first failed command.
 
 By default, after deterministic checks pass, a read-only semantic review turn judges prose acceptance criteria against the exact commit diff and check digest without running shell commands. Set `skipSemanticReview: true` to skip that turn and bind the staged review directly to the deterministic checks digest.
 
@@ -45,7 +102,7 @@ In `finish: "candidate"` mode, `predicates` is optional and defaults to `[]` bec
 
 A run accepts up to 128 literal paths, eight ordered batches, eight test commands, and up to three `route` hops. A command accepts up to 32 arguments, each at most 1024 characters, with 16 KiB total JSON for all commands. Writer output carries a commit ID and the receiver uses local Git objects, so source files have no workflow per-file content cap. Divide larger changes into dependent runs with separately reviewed bases. Use a fresh logical key and start key for each new objective. After an ambiguous response, repeat the exact start key and payload.
 
-## Review and keep
+## Review and keep for both versions
 
 Open the run in **Workflows** or use `t3 workflow show "$run_id" --json`. A completed candidate review identifies the commit, tree, base, changed paths, fixed proof digests, deterministic verification digest, and review object ID. Inspect the actual diff with `git diff "$base" "$commit"`. The source checkout, index, and branch stay in place.
 

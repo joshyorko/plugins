@@ -68,7 +68,7 @@ const bind = (commit: string, status: "pass" | "false" | "unknown", checks: read
   sha256(stableJson({ commit, status, checks: checks.map(({ id, argv, exitCode, status: s, stdoutSha256, stderrSha256 }) => ({ id, argv, exitCode, status: s, stdoutSha256, stderrSha256 })) }));
 
 export async function runApprovedChecks(
-  repo: string, commit: string, checks: readonly ApprovedCheck[], options: { timeoutMs?: number } = {},
+  repo: string, commit: string, checks: readonly ApprovedCheck[], options: { timeoutMs?: number; failFast?: boolean } = {},
 ): Promise<ApprovedChecksResult> {
   if (!isAbsolute(repo) || !objectId.test(commit) || !validChecks(checks)) throw new TypeError("Invalid repository, commit, or approved checks.");
   const timeoutMs = options.timeoutMs ?? DEFAULT_CHECK_TIMEOUT_MS;
@@ -83,7 +83,7 @@ export async function runApprovedChecks(
     for (const check of checks) {
       const outcome = await runSingleCheck(worktree, check, timeoutMs);
       outcomes.push(outcome);
-      if (outcome.status === "unknown") break;
+      if (outcome.status === "unknown" || (options.failFast && outcome.status === "false")) break;
     }
     if (!await isCleanAt(worktree, commit)) return { status: "unknown", checks: outcomes, bindingSha256: bind(commit, "unknown", outcomes), reason: "worktree-mutated-by-checks" };
     const unknownOutcome = outcomes.find((item) => item.status === "unknown");

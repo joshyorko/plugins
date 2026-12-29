@@ -164,3 +164,34 @@ test("eval score catches out-of-scope edits, catches gamed candidates via holdou
   assert.match(cmp.stdout, /\| Total costUsd \| unknown \| \$0\.0125 \|/);
   assert.match(cmp.stdout, /\| discount-rounding \| P\/F\/Y \| P\/P\/Y \|/);
 });
+
+test("usage reconciles exact step totals without inventing costs or accepting duplicate evidence", async t => {
+  const { summarizeUsage } = await import("../eval/eval.ts");
+  const runId = "a".repeat(32);
+  const checkpoint = (round: number) => ({
+    key: `luna-factory/v3/${runId}/rounds/${round}`,
+    value: JSON.stringify({ runId, round, authority: "b".repeat(64), charges: [
+      { step: "r" + round + "-plan", model: "one", tokens: 12, costUsd: null },
+      { step: "r" + round + "-1-batch-1", model: "two", tokens: 8, costUsd: 0.25 },
+    ] }),
+  });
+  const entries = [checkpoint(2), checkpoint(1)];
+  const data = [1, 2].map(n => ({ runId, step: "r" + n + "-plan", tokens: 12, costUsd: 0.5 }));
+  assert.equal(summarizeUsage(entries).tokens, 40);
+  assert.equal(summarizeUsage(entries, data.slice(1)).costUsd, null);
+  assert.equal(summarizeUsage(entries, data).costUsd, 1.5);
+  assert.throws(() => summarizeUsage(entries, [...data, data[0]]), /duplicate/);
+  assert.throws(() => summarizeUsage(entries, [{ ...data[0], runId: "c".repeat(32) }]), /Unknown/);
+  assert.throws(() => summarizeUsage(entries, [{ ...data[0], tokens: 13 }]), /conflicts/);
+  assert.throws(() => summarizeUsage(entries, [{ ...data[0], costUsd: -1 }]), /Invalid/);
+  assert.throws(() => summarizeUsage([checkpoint(2)]), /sequence/);
+  const dir = await mkdtemp(join(tmpdir(), "usage-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  await writeFile(join(dir, "rounds.json"), JSON.stringify(entries));
+  await writeFile(join(dir, "host.json"), JSON.stringify(data));
+  const out = execFileSync(process.execPath, [evalCli, "usage", "--rounds", "rounds.json", "--telemetry", "host.json"],
+    { cwd: dir, encoding: "utf8" });
+  assert.deepEqual(JSON.parse(out).rounds, [
+    { round: 1, steps: 2, tokens: 20, costUsd: 0.75 }, { round: 2, steps: 2, tokens: 20, costUsd: 0.75 },
+  ]);
+});

@@ -9,7 +9,7 @@ const repo = resolve(import.meta.dirname, "../../..");
 const installer = join(repo, "plugins/luna-factory-t3/install.sh");
 const revision = execFileSync("git", ["rev-parse", "HEAD"], { cwd: repo, encoding: "utf8" }).trim();
 
-test("installs the selected commit's V1 and named V2 reports plus canonical V2 assets", async () => {
+test("installs the selected commit's V1, V2 and opt-in V3 with their canonical assets", async () => {
   const root = await mkdtemp(join(tmpdir(), "luna-factory-install-"));
   const workflows = join(root, "workflows");
   const skill = join(root, "skill");
@@ -23,6 +23,7 @@ test("installs the selected commit's V1 and named V2 reports plus canonical V2 a
     const installedAssets: Record<string, string> = {
       "luna-factory.ts": "plugins/luna-factory-t3/workflows/luna-factory.ts",
       "luna-factory-v2.ts": "plugins/luna-factory-t3/workflows/luna-factory-v2.ts",
+      "v3/engine.ts": "plugins/luna-factory-t3/workflows/v3/engine.ts",
       "v2/git.ts": "plugins/luna-factory-t3/workflows/v2/git.ts",
       "v2/proof.ts": "plugins/luna-factory-t3/workflows/v2/proof.ts",
       "v2/checks.ts": "plugins/luna-factory-t3/workflows/v2/checks.ts",
@@ -45,10 +46,16 @@ test("installs the selected commit's V1 and named V2 reports plus canonical V2 a
     assert.match(v2, /workflow\("luna-factory",\s*\{\s*version:\s*2\b/);
     assert.match(v2, /workflow\("luna-factory-v2",\s*\{\s*version:\s*2\b/);
 
+    assert.match(v2, /workflow\("luna-factory-v3",\s*\{\s*version:\s*3\b/);
+
     const unsupported = spawnSync("bash", [installer, "--v2"], { cwd: repo, env, encoding: "utf8" });
     assert.equal(unsupported.status, 2, unsupported.stderr);
     const installedSkill = await readFile(join(skill, "SKILL.md"), "utf8");
     assert.match(installedSkill, /t3 workflow start luna-factory --key/);
+    assert.match(installedSkill, /t3 workflow start luna-factory-v3 --key/);
+    for (const option of ["maxNoImprovementRounds", "stageBestOnExit", "checkTimeoutMs", "reviewTimeoutMinutes", "stop-after-round"]) {
+      assert.ok(installedSkill.includes(option), option);
+    }
   } finally {
     await rm(root, { recursive: true, force: true });
   }
