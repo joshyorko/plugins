@@ -18,6 +18,7 @@ canonical=plugins/luna-factory/skills/luna-factory
 git -C "$repo" cat-file --batch-check <<PATHS | awk '$2 != "blob" {failed = 1} END {exit failed}'
 $revision:$package/workflows/luna-factory.ts
 $revision:$package/workflows/luna-factory-v2.ts
+$revision:$package/workflows/v3/engine.ts
 $revision:$package/workflows/v2/git.ts
 $revision:$package/workflows/v2/proof.ts
 $revision:$package/workflows/v2/checks.ts
@@ -30,7 +31,7 @@ $revision:$canonical/SKILL.md
 $revision:$canonical/references/routing-and-evidence.md
 PATHS
 
-mkdir -p "$workflows/v2" "$skill" "$policy/references"
+mkdir -p "$workflows/v3" "$workflows/v2" "$skill" "$policy/references"
 temp=''
 trap 'if [[ -n "$temp" ]]; then rm -f -- "$temp"; fi' EXIT
 install_blob() {
@@ -48,6 +49,7 @@ install_blob "$package/workflows/luna-factory.ts" "$workflows/luna-factory.ts"
 for helper in git proof checks convergence candidate review repository; do
   install_blob "$package/workflows/v2/$helper.ts" "$workflows/v2/$helper.ts"
 done
+install_blob "$package/workflows/v3/engine.ts" "$workflows/v3/engine.ts"
 install_blob "$package/workflows/luna-factory-v2.ts" "$workflows/luna-factory-v2.ts"
 install_blob "$package/skills/luna-factory-t3/SKILL.md" "$skill/SKILL.md"
 printf 'Installed Luna Factory for T3 at %s\n%s\n%s\n' "$revision" "$skill/SKILL.md" "$workflows/luna-factory-v2.ts"
