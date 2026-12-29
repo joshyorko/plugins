@@ -276,3 +276,76 @@ test("baseline gates prevent all agent work on missing regression or already rea
     assert.equal(f.metadata.size, 0);
   }
 });
+
+test("the consecutive stall limit resets after improvement and the round ceiling stays hard", async t => {
+  for (const [limit, ceiling, expected, count] of [[2, 6, "plateau", 4], [4, 3, "exhausted", 3]] as const) {
+    const f = await fixture(t);
+    Object.assign(f.strategy, { mode: "performance", metric: { ...metric, minimumGain: 3, target: 1 },
+      candidates: 1, maxRounds: ceiling, maxNoImprovementRounds: limit });
+    Object.assign(f.changes, { "r3-1-batch-1": "6", "r4-1-batch-1": "5" });
+    const result = await f.run();
+    assert.equal(result.result, expected);
+    assert.equal(result.rounds, count);
+    assert.equal(f.record(1).stalls, 1);
+    assert.equal(f.record(2).stalls, 0);
+    assert.equal(f.record(count).stalls, count - 2);
+    assert.ok(!f.calls.includes("r" + (count + 1) + "-plan"));
+    assert.ok(!f.calls.includes("r1-1-review"));
+  }
+});
+
+for (const termination of ["exhausted", "stopped", "plateau"]) {
+  test("opt-in review uses the verified earlier incumbent when " + termination, async t => {
+    const f = await fixture(t);
+    Object.assign(f.strategy, { mode: "performance", metric: { ...metric, target: 1 },
+      stageBestOnExit: true, candidates: 1, maxNoImprovementRounds: termination === "plateau" ? 1 : 3 });
+    f.changes["r1-1-batch-1"] = "7";
+    f.hooks["r2-1-batch-1"] = args => {
+      if (termination === "stopped") f.store.set(prefix + "/stop-after-round", true);
+      return { status: "proposed", commit: f.proposal(args.workspace.baseRef, "value", "8") };
+    };
+    const result = await f.run();
+    assert.equal(result.result, "review");
+    assert.equal(result.termination, termination);
+    assert.equal(result.targetMet, false);
+    assert.equal(result.bestRound, 1);
+    assert.equal(result.score, 7);
+    assert.equal(result.review.record.commit, f.record(1).incumbent);
+    assert.equal(result.review.record.verification, f.record(1).decisions[0].verification);
+    assert.equal(f.git("show", result.review.record.commit + ":value"), "7");
+    assert.equal(f.git("rev-parse", "HEAD"), f.input.base);
+    assert.ok(!f.calls.includes("r2-1-review"));
+  });
+}
+
+test("an unknown later review blocks staging even with an earlier improvement", async t => {
+  const f = await fixture(t);
+  Object.assign(f.strategy, { mode: "performance", metric, candidates: 1, stageBestOnExit: true });
+  f.hooks["r2-1-review"] = () => null;
+  assert.equal((await f.run()).result, "blocked");
+  assert.ok(!f.calls.includes("stage-review"));
+});
+
+test("verification timeouts apply to baseline, checks and review and reject invalid limits", async t => {
+  for (const settings of [{ checkTimeoutMs: 0 }, { checkTimeoutMs: 86_400_001 }, { reviewTimeoutMinutes: 1.5 },
+    { reviewTimeoutMinutes: 1441 }, { maxNoImprovementRounds: 0 }, { maxNoImprovementRounds: -1 }]) {
+    const f = await fixture(t);
+    Object.assign(f.strategy, settings);
+    assert.equal((await f.run()).result, "blocked");
+    assert.equal(f.calls.length, 0);
+  }
+  for (const mode of ["defect", "feature"]) {
+    const f = await fixture(t);
+    Object.assign(f.strategy, { mode, candidates: 1, checkTimeoutMs: 20 });
+    if (mode === "defect") f.strategy.regression = { check: "test", exitCode: 1 };
+    f.input.checks[0] = command("test", "setTimeout(() => process.exit(1), 5000)");
+    assert.equal((await f.run()).result, "blocked");
+    const failed = f.journal.get(mode === "defect" ? "baseline" : "r1-1-check");
+    assert.equal(failed.value.status, "unknown");
+    assert.ok(!f.calls.includes("r1-1-review"));
+  }
+  const f = await fixture(t);
+  Object.assign(f.strategy, { checkTimeoutMs: 7_200_000, reviewTimeoutMinutes: 95, candidates: 1 });
+  assert.equal((await f.run()).result, "review");
+  assert.equal(f.metadata.get("r1-1-review").timeout, "95 minutes");
+});
