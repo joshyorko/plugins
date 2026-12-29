@@ -101,7 +101,7 @@ async function fixture(t: TestContext) {
   const runtime = {
     step, agent, title: function* () {},
     workflow(name: string, options: any, body: any) { registrations.set(name + "/" + options.version, body); },
-    store: { entry(key: string) {
+    store: { transaction: (body: Generator) => body, entry(key: string) {
       const get = () => store.has(key) ? { value: store.get(key) } : undefined;
       return {
         get: (function* () { return get(); })(),
@@ -219,4 +219,60 @@ test("a planner cannot broaden authority or approve its own usage", () => {
   assert.throws(() => validatePlan(objective, [{ hypothesis: "new", tasks: [task] }], 1), /authorized/);
   assert.deepEqual(total([charge("attempt", "test", { value: { usage: { tokens: 7, costUsd: 1 } } })]),
     { tokens: null, costUsd: null });
+});
+
+test("replayed receiver and store steps are idempotent after a lost journal write", async t => {
+  const f = await fixture(t);
+  f.strategy.candidates = 1;
+  f.strategy.maxRounds = 1;
+  f.changes["r1-1-batch-1"] = "11";
+  const first = await f.run();
+  assert.equal(first.result, "exhausted");
+  const checkpoint = f.record(1);
+  for (const step of ["r1-1-batch-1-receive", "r1-1-proof", "r1-checkpoint"]) f.journal.delete(step);
+  assert.deepEqual(await f.run(), first);
+  assert.deepEqual(f.record(1), checkpoint);
+  assert.equal(f.calls.filter(name => name === "r1-1-batch-1").length, 1);
+  f.journal.delete("r1-checkpoint");
+  f.store.set(prefix + "/rounds/1", "{}");
+  await assert.rejects(f.run(), /Checkpoint conflict/);
+});
+
+test("a veto finishes a stopped round without a winner or another admission", async t => {
+  const f = await fixture(t);
+  f.strategy.candidates = 1;
+  f.hooks["r1-1-review"] = args => {
+    f.store.set(prefix + "/stop-after-round", true);
+    return { head: args.workspace.baseRef, criteria: [{ id: "A1", status: "fail", evidence: "Missing behavior" }] };
+  };
+  const result = await f.run();
+  assert.equal(result.result, "stopped");
+  assert.equal(result.incumbent, f.input.base);
+  assert.equal(f.record(1).selected, null);
+  assert.match(f.record(1).decisions[0].reason, /Missing behavior/);
+  assert.ok(!f.calls.includes("r2-plan"));
+});
+
+test("scope violations, empty commits and unsupported bypasses fail before checks", async t => {
+  for (const path of ["outside", "value"]) {
+    const f = await fixture(t);
+    f.strategy.candidates = 1;
+    f.hooks["r1-1-batch-1"] = args => ({ status: "proposed", commit: f.proposal(args.workspace.baseRef, path, "10") });
+    assert.equal((await f.run()).result, "blocked");
+    assert.ok(!f.calls.includes("r1-1-check"));
+  }
+  const f = await fixture(t);
+  Object.assign(f.input, { skipSemanticReview: true });
+  assert.equal((await f.run()).result, "blocked");
+  assert.equal(f.calls.length, 0);
+});
+
+test("baseline gates prevent all agent work on missing regression or already reached target", async t => {
+  for (const mode of ["performance", "defect"]) {
+    const f = await fixture(t);
+    Object.assign(f.strategy, mode === "performance" ? { mode, metric: { ...metric, target: 10 } }
+      : { mode, regression: { check: "test", exitCode: 2 } });
+    assert.equal((await f.run()).result, mode === "performance" ? "already-at-target" : "blocked");
+    assert.equal(f.metadata.size, 0);
+  }
 });

@@ -27,20 +27,19 @@ export function validatePlan(objective: FrozenObjective, approaches: readonly Ap
 
 // Only receiver-verified disjoint batches may advance the cumulative snapshot.
 // The receiver proves that later batches have not modified any earlier batch's paths.
-export function admitBatch(objective: FrozenObjective, tasks: readonly Task[], index: number, subject: string) {
-  const makeTask = (item: Task, position: number): CandidateTask => ({
+export function admitBatch(objective: FrozenObjective, item: Task, prior: readonly AttemptReceipt[], subject: string) {
+  const task: CandidateTask = {
     candidateId: item.id, logicalKey: item.id, criterionId: item.criterion, generation: objective.generation,
-    subject, wave: position + 1, attempt: 1, mode: "initial", dependsOn: item.dependsOn,
+    subject, wave: prior.length + 1, attempt: 1, mode: "initial", dependsOn: item.dependsOn,
     necessary: true, writePaths: item.paths, approach: item.instruction,
-  });
-  const prior: AttemptReceipt[] = tasks.slice(0, index).map((item, position) => ({
-    ...makeTask(item, position), status: "verified", progress: true,
-  }));
+  };
   const admission = decideAdmission({
-    objective, subject, generation: objective.generation, evidence: [], attempts: prior, lastAdmittedWave: index,
+    objective, subject, generation: objective.generation, evidence: [],
+    attempts: prior.map(receipt => ({ ...receipt, subject })), lastAdmittedWave: prior.length,
     obligations: [], stopped: false, cancelled: false,
-  }, [makeTask(tasks[index], index)]);
+  }, [task]);
   requireCondition(admission.admitted.length === 1, admission.rejected[0]?.reason ?? "Batch admission blocked.");
+  return task;
 }
 
 // Check output is an excerpt. Accept only one complete, digest-matched JSON number.
@@ -64,7 +63,7 @@ export function reached(metric: Metric, value: number) {
   return metric.direction === "min" ? value <= metric.target : value >= metric.target;
 }
 
-// Ignore commit hashes and log timestamps when recognizing a repeated failing check.
+// Ignore commit hashes when recognizing a repeated failing check.
 export function checkFailure(result: ApprovedChecksResult) {
   const failure = result.checks.find(c => c.status === "false");
   requireCondition(result.status === "false" && failure !== undefined, "No definite check failure.");
