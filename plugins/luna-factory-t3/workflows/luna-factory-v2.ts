@@ -1139,11 +1139,11 @@ Measurement: ${JSON.stringify(metric && { direction: metric.direction, target: m
 ${managedAuthority}`,
     });
     charges.push(charge(key + "-plan", hopLabel(planner, "planner"), planned));
-    let problem = "";
-    const plans = planned.outcome === "done" ? planned.value.approaches : [];
+    let problem = planned.outcome === "failed" ? "Planner unavailable." : "";
+    const plans = planned.outcome === "failed" ? [] : planned.value.approaches;
     try {
       validatePlan(objective, plans, candidates);
-      if (planned.outcome !== "done" || !planned.value.diagnosis.trim() || planned.value.diagnosis.length > 1200) {
+      if (planned.outcome === "failed" || !planned.value.diagnosis.trim() || planned.value.diagnosis.length > 1200) {
         throw Error("Missing diagnosis.");
       }
       for (const plan of plans) {
@@ -1151,7 +1151,7 @@ ${managedAuthority}`,
         if (hypotheses.has(id)) throw Error("Repeated hypothesis on the same incumbent.");
         hypotheses.add(id);
       }
-    } catch (error) { problem = error instanceof Error ? error.message : "Invalid plan."; }
+    } catch (error) { problem ||= error instanceof Error ? error.message : "Invalid plan."; }
 
     // Arms may overlap only in separate worktrees. Within an arm each admitted task
     // consumes the exact snapshot rebuilt by the previous receiver step.
@@ -1175,7 +1175,7 @@ Create one clean local commit with that single parent, without hooks or signing.
 Report proposed with the full commit ID or blocked with a reason. ${managedAuthority}`,
         });
         costs.push(charge(name, hopLabel(writer, "writer"), proposal));
-        if (proposal.outcome !== "done") return { costs, error: "Unknown writer outcome." };
+        if (proposal.outcome === "failed") return { costs, error: "Unknown writer outcome." };
         if (proposal.value.status === "blocked") return { costs, error: proposal.value.reason || "Writer blocked." };
         const commit = proposal.value.commit;
         const accepted = yield* step.try(name + "-receive", { returns: Schema.String }, fromPromise(() =>
@@ -1256,7 +1256,7 @@ Return head and every criterion in order with status pass, fail or unproved and 
 Never infer success from absent evidence. ${managedAuthority}`,
       });
       charges.push(charge(reviewName, hopLabel(reviewer, "reviewer"), checked));
-      if (checked.outcome !== "done") { row.reason = "Review unavailable."; continue; }
+      if (checked.outcome === "failed") { row.reason = "Review unavailable."; continue; }
       const evidence = buildSemanticEvidence(value, exact.commit, checked.value);
       if (!evidence || evidence.some(e => e.truth === "unknown")) { row.reason = "Incomplete independent evidence."; continue; }
       const outcome = decideOutcome({
@@ -1292,7 +1292,7 @@ Never infer success from absent evidence. ${managedAuthority}`,
     const record = {
       runId: run.id, authority, round, previous, incumbent, baseline, score, stalls, decisions, problem,
       selected: selected < 0 ? null : selected + 1,
-      diagnosis: planned.outcome === "done" ? planned.value.diagnosis : "Planner unavailable.",
+      diagnosis: planned.outcome === "failed" ? "Planner unavailable." : planned.value.diagnosis.slice(0, 1200),
       charges, usage: total(charges),
     };
     const stop = yield* step(key + "-checkpoint", { returns: Schema.Boolean }, store.transaction(Effect.gen(function* () {

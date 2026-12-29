@@ -349,3 +349,34 @@ test("verification timeouts apply to baseline, checks and review and reject inva
   assert.equal((await f.run()).result, "review");
   assert.equal(f.metadata.get("r1-1-review").timeout, "95 minutes");
 });
+
+test("higher-is-better metrics preserve the best tree and source drift prevents staging", async t => {
+  const f = await fixture(t);
+  const higher = { ...metric, check: command("rate", "console.log(100 - " + read + ")"), direction: "max", target: 92 };
+  Object.assign(f.strategy, { mode: "performance", metric: higher });
+  const result = await f.run();
+  assert.equal(result.result, "review");
+  assert.equal(result.targetMet, true);
+  assert.equal(result.score, 92);
+  assert.equal(result.rounds, 1);
+  assert.equal(f.record(1).selected, 2);
+
+  const g = await fixture(t);
+  Object.assign(g.strategy, { mode: "performance", candidates: 1, metric, maxRounds: 1, stageBestOnExit: true });
+  g.hooks["r1-1-review"] = args => {
+    g.git("switch", "-q", "-c", "different");
+    return { head: args.workspace.baseRef, criteria: [{ id: "A1", status: "pass", evidence: "Confirmed" }] };
+  };
+  assert.equal((await g.run()).result, "blocked");
+  assert.equal(g.git("for-each-ref", "refs/luna-factory/reviews"), "");
+});
+
+test("a stalled round cannot dispatch the same approach on unchanged input", async t => {
+  const f = await fixture(t);
+  f.strategy.candidates = 1;
+  f.changes["r1-1-batch-1"] = "11";
+  f.hooks["r2-plan"] = () => f.journal.get("r1-plan").value;
+  assert.equal((await f.run()).result, "blocked");
+  assert.match(f.record(2).problem, /Repeated hypothesis/);
+  assert.ok(!f.calls.includes("r2-1-batch-1"));
+});

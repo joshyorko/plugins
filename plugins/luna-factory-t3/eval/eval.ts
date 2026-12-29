@@ -1,7 +1,8 @@
 import { appendFile, mkdir, readFile, realpath } from "node:fs/promises";
 import { dirname, isAbsolute, resolve } from "node:path";
 import { runApprovedChecks, validChecks, type ApprovedCheck } from "../workflows/v2/checks.ts";
-import { isLiteralPath, objectId, runGit, sha256 } from "../workflows/v2/git.ts";
+import { total as sumUsage, type Charge, type Usage } from "../workflows/v3/engine.ts";
+import { digestPattern, isLiteralPath, objectId, runGit, runIdPattern, sha256 } from "../workflows/v2/git.ts";
 import { executeProofs } from "../workflows/v2/proof.ts";
 
 export interface EvalTask {
@@ -197,6 +198,49 @@ export async function compareRuns(baselinePath: string, candidatePath: string): 
   return lines.join("\n") + "\n";
 }
 
+// Read-only reconciliation. Telemetry belongs to a complete agent step including
+// host retries. Never apportion daily model totals to an individual run.
+export function summarizeUsage(entries: readonly { key: string; value: string }[], measured: readonly (Usage & {
+  runId: string; step: string;
+})[] = []) {
+  const rounds = entries.map(({ key, value }) => {
+    const row: { runId: string; round: number; charges: Charge[]; authority: string } = JSON.parse(value);
+    if (!runIdPattern.test(row.runId) || !Number.isSafeInteger(row.round) || row.round < 1 ||
+        key !== `luna-factory/v3/${row.runId}/rounds/${row.round}` || !digestPattern.test(row.authority) ||
+        !Array.isArray(row.charges) || !row.charges.length) throw Error("Invalid V3 checkpoint.");
+    return row;
+  }).sort((a, b) => a.round - b.round);
+  if (!rounds.length) throw Error("No round checkpoints.");
+  const { runId, authority } = rounds[0];
+  const steps = new Map<string, Charge>();
+  function validate(row: Usage & { step: string }) {
+    if (typeof row.step !== "string" ||
+        (row.tokens !== null && (!Number.isSafeInteger(row.tokens) || row.tokens < 0)) ||
+        (row.costUsd !== null && (!Number.isFinite(row.costUsd) || row.costUsd < 0))) throw Error("Invalid usage.");
+  }
+  for (const [index, row] of rounds.entries()) {
+    if (row.runId !== runId || row.authority !== authority || row.round !== index + 1) throw Error("Inconsistent round sequence.");
+    for (const item of row.charges) {
+      validate(item);
+      if (!item.step.startsWith("r" + row.round + "-") || steps.has(item.step)) throw Error("Unbound or duplicate step.");
+      steps.set(item.step, item);
+    }
+  }
+  for (const row of measured) {
+    validate(row);
+    const step = steps.get(row.step);
+    if (row.runId !== runId || !step) throw Error("Unknown or duplicate telemetry.");
+    steps.delete(row.step);
+    for (const key of ["tokens", "costUsd"] as const) {
+      if (row[key] === null) continue;
+      if (step[key] !== null && step[key] !== row[key]) throw Error("Telemetry conflicts with recorded usage.");
+      step[key] = row[key];
+    }
+  }
+  const totals = rounds.map(({ round, charges }) => ({ round, steps: charges.length, ...sumUsage(charges) }));
+  return { runId, rounds: totals, ...sumUsage(totals) };
+}
+
 if (import.meta.main) {
   try {
     const [command, ...rest] = process.argv.slice(2);
@@ -204,11 +248,16 @@ if (import.meta.main) {
     if (command === "score") {
       const row = await scoreTask(flags);
       process.stdout.write(JSON.stringify(row) + "\n");
+    } else if (command === "usage") {
+      const rounds = JSON.parse(await readFile(requiredFlag(flags, "rounds"), "utf8"));
+      const telemetry = flags.telemetry ? JSON.parse(await readFile(flags.telemetry, "utf8")) : [];
+      if (!Array.isArray(rounds) || !Array.isArray(telemetry)) throw Error("Expected JSON arrays.");
+      process.stdout.write(JSON.stringify(summarizeUsage(rounds, telemetry)) + "\n");
     } else if (command === "compare") {
       const report = await compareRuns(requiredFlag(flags, "baseline"), requiredFlag(flags, "candidate"));
       process.stdout.write(report);
     } else {
-      throw new Error("Usage: node eval.ts score|compare [flags]");
+      throw new Error("Usage: node eval.ts score|compare|usage [flags]");
     }
   } catch (error) {
     process.stderr.write((error instanceof Error ? error.message : String(error)) + "\n");
