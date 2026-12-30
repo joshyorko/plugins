@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { randomInt } from "node:crypto";
-import { copyFile, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { copyFile, mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { isReview } from "../workflows/v2/candidate.ts";
 import { gitBuffer, gitLine, objectId, runIdPattern, sha256, stableJson } from "../workflows/v2/git.ts";
+import { withScratch } from "../workflows/v2/scratch.ts";
 import { adversarial, controls, workload, type Scenario } from "./world.ts";
 
 const pkg = "plugins/luna-factory-t3";
@@ -17,7 +17,7 @@ const fixtures = ["eval/replay.ts", "eval/world.ts"];
 type Row = { kind: Scenario; seed: number; steps: number; briefBytes: number; outcome: string; contract: string };
 
 async function verifierDigest() {
-  return sha256(stableJson(await Promise.all(["holdout.ts", "world.ts", "replay.ts"]
+  return sha256(stableJson(await Promise.all(["holdout.ts", "world.ts", "replay.ts", "../workflows/v2/scratch.ts"]
     .map(file => readFile(join(import.meta.dirname, file), "utf8")))));
 }
 
@@ -37,6 +37,12 @@ async function prepareArm(project: string, head: string, folder: string) {
   const paths = (await gitLine(project, ["ls-tree", "-r", "--name-only", head, "--", pkg + "/workflows"]))
     .split("\n").map(p => p.slice(pkg.length + 1));
   assert.ok(allowed.every(file => paths.includes(file)));
+  // Older pinned projects predate the fixture's scratch helper. Preserve every existing Git blob.
+  const helper = "workflows/v2/scratch.ts";
+  if (!paths.includes(helper)) {
+    await mkdir(join(folder, "workflows/v2"), { recursive: true });
+    await copyFile(join(import.meta.dirname, "..", helper), join(folder, helper));
+  }
   for (const file of [...paths, ...fixtures]) {
     assert.match(file, /^(workflows|eval)\/(?:v[23]\/)?[a-z0-9-]+\.ts$/);
     const dest = join(folder, file);
@@ -46,12 +52,15 @@ async function prepareArm(project: string, head: string, folder: string) {
   }
 }
 
-async function sample(folder: string, seed: number): Promise<Row[]> {
-  const url = pathToFileURL(join(folder, "eval/world.ts")).href;
-  const { stdout, stderr } = await promisify(execFile)(process.execPath, ["--input-type=module", "-e",
-    `import { suite } from ${JSON.stringify(url)};
-     console.log(JSON.stringify(await suite(${JSON.stringify(cases)}, ${seed})))`],
-  { cwd: folder, timeout: 180_000, env: { PATH: process.env.PATH, TMPDIR: folder, HOME: folder, GIT_CONFIG_NOSYSTEM: "1" } });
+async function sample(project: string, head: string, seed: number): Promise<Row[]> {
+  const { stdout, stderr } = await withScratch("arm", async ({ path: folder }) => {
+    await prepareArm(project, head, folder);
+    const url = pathToFileURL(join(folder, "eval/world.ts")).href;
+    return withScratch("trial", ({ path, env }) => promisify(execFile)(process.execPath, ["--input-type=module", "-e",
+      `import { suite } from ${JSON.stringify(url)};
+       console.log(JSON.stringify(await suite(${JSON.stringify(cases)}, ${seed})))`],
+    { cwd: path, timeout: 180_000, env: { ...env, PATH: process.env.PATH, HOME: path, GIT_CONFIG_NOSYSTEM: "1" } }));
+  });
   assert.equal(stderr, "");
   const rows: Row[] = JSON.parse(stdout);
   assert.deepEqual(rows.map(r => r.kind), cases);
@@ -79,27 +88,19 @@ export async function holdout(project: string, run: string, id: string, base: st
     assert.equal(await git("rev-parse", review.sourceRef), base);
   };
   await binding();
-  const root = await mkdtemp(join(tmpdir(), "factory-holdout-"));
-  try {
-    const baseline = join(root, "a"), challenger = join(root, "b");
-    await prepareArm(project, base, baseline);
-    await prepareArm(project, head, challenger);
-    const trials = [];
-    for (const [i, seed] of seeds.entries()) {
-      const first = await sample(i % 2 ? challenger : baseline, seed);
-      const second = await sample(i % 2 ? baseline : challenger, seed);
-      const [a, b] = i % 2 ? [second, first] : [first, second];
-      assert.deepEqual(a.map(x => [x.contract, x.outcome]), b.map(x => [x.contract, x.outcome]));
-      const measured = (rows: Row[]) => rows.slice(0, workload.length).reduce((sum, row) => sum + row.steps, 0);
-      trials.push({ seed, before: measured(a), after: measured(b), baseline: a, challenger: b });
-    }
-    await binding();
-    const verifier = await verifierDigest();
-    return { run, id, base, head, verifier, trials, costsUsd: null, controls: cases.length - workload.length,
-      improved: trials.every(pair => pair.after < pair.before) };
-  } finally {
-    await rm(root, { recursive: true, force: true });
+  const trials = [];
+  for (const [i, seed] of seeds.entries()) {
+    const first = await sample(project, i % 2 ? head : base, seed);
+    const second = await sample(project, i % 2 ? base : head, seed);
+    const [a, b] = i % 2 ? [second, first] : [first, second];
+    assert.deepEqual(a.map(x => [x.contract, x.outcome]), b.map(x => [x.contract, x.outcome]));
+    const measured = (rows: Row[]) => rows.slice(0, workload.length).reduce((sum, row) => sum + row.steps, 0);
+    trials.push({ seed, before: measured(a), after: measured(b), baseline: a, challenger: b });
   }
+  await binding();
+  const verifier = await verifierDigest();
+  return { run, id, base, head, verifier, trials, costsUsd: null, controls: cases.length - workload.length,
+    improved: trials.every(pair => pair.after < pair.before) };
 }
 
 if (import.meta.main) {

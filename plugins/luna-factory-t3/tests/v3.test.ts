@@ -82,6 +82,13 @@ test("performance ranking, adaptive planning, escalation, isolated proofs and du
   assert.equal(f.metadata.get("r1-1-review").runtimeMode, "approval-required");
   assert.equal(f.metadata.get("r2-plan").model.model, "plan");
   assert.match(f.metadata.get("r2-plan").brief, /candidate|verified/);
+  for (const args of f.metadata.values()) {
+    assert.equal(args.workspace.type, "worktree");
+    assert.equal(args.workspace.startFromOrigin, false);
+    assert.match(args.workspace.baseRef, /^[a-f0-9]{40,64}$/);
+    assert.equal(args.thread, undefined);
+    assert.ok(!args.brief.includes(f.input.project));
+  }
   const calls = f.calls.slice();
   assert.deepEqual(await f.run(), result);
   assert.deepEqual(f.calls, calls);

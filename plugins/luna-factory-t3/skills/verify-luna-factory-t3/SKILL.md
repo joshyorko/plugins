@@ -39,7 +39,7 @@ The offline driver uses real Git, real subprocess checks and a separate external
 
 ## Cleanup
 
-The driver removes only its own scratch directory on success or failure. It keeps evidence in `$proof`. Confirm both files exist after exit. Never point the driver at an existing evidence directory or operate on a live project to create synthetic evidence.
+Each command receives a fresh temporary directory separate from the study, other commands and `$proof`. The driver cleans up the directories it allocated on success or failure and refuses to remove replacements. Confirm that both evidence files remain after exit. Never point the driver at an existing evidence directory or operate on a live project to create synthetic evidence.
 
 ## Helpers
 

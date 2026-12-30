@@ -1,8 +1,7 @@
 import { execFile } from "node:child_process";
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { isAbsolute, join } from "node:path";
+import { isAbsolute } from "node:path";
 import { idPattern, objectId, runGit, sha256, stableJson } from "./git.ts";
+import { withScratch } from "./scratch.ts";
 
 const DEFAULT_CHECK_TIMEOUT_MS = 120_000;
 const MAX_CHECK_BUFFER = 2 * 1024 * 1024;
@@ -44,9 +43,9 @@ async function isCleanAt(worktree: string, commit: string): Promise<boolean> {
 }
 
 function runSingleCheck(cwd: string, check: ApprovedCheck, timeoutMs: number): Promise<CheckOutcome> {
-  return new Promise((resolve) => {
+  return withScratch("check", ({ env }) => new Promise<CheckOutcome>((resolve) => {
     execFile(check.argv[0], check.argv.slice(1), {
-      cwd, env: cleanCheckEnvironment(), encoding: "buffer", shell: false,
+      cwd, env: { ...cleanCheckEnvironment(), ...env }, encoding: "buffer", shell: false,
       timeout: timeoutMs, maxBuffer: MAX_CHECK_BUFFER, killSignal: "SIGKILL", windowsHide: true,
     }, (error, stdout, stderr) => {
       const out = Buffer.isBuffer(stdout) ? stdout : Buffer.from(stdout ?? "", "utf8");
@@ -61,7 +60,7 @@ function runSingleCheck(cwd: string, check: ApprovedCheck, timeoutMs: number): P
         stdoutSha256: sha256(out), stderrSha256: sha256(errBuf), outputExcerpt: excerpt(out, errBuf), ...(reason ? { reason } : {}),
       });
     });
-  });
+  }));
 }
 
 const bind = (commit: string, status: "pass" | "false" | "unknown", checks: readonly CheckOutcome[]) =>
@@ -81,28 +80,31 @@ export async function runApprovedChecks(
   if (!isAbsolute(repo) || !objectId.test(commit) || !validChecks(checks)) throw new TypeError("Invalid repository, commit, or approved checks.");
   const timeoutMs = options.timeoutMs ?? DEFAULT_CHECK_TIMEOUT_MS;
   if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1) throw new TypeError("Invalid check timeout.");
-  const scratch = await mkdtemp(join(tmpdir(), "luna-factory-checks-"));
-  const worktree = join(scratch, "worktree");
-  try {
+  return withScratch<ApprovedChecksResult>("checkout", async ({ path: worktree, present }) => {
     const added = await runGit(repo, ["worktree", "add", "--detach", worktree, commit], { timeoutMs: 30_000 });
     if (added.exitCode !== 0) return { status: "unknown", checks: [], bindingSha256: bind(commit, "unknown", []), reason: "worktree-add-failed" };
-    if (!await isCleanAt(worktree, commit)) return { status: "unknown", checks: [], bindingSha256: bind(commit, "unknown", []), reason: "worktree-not-clean-before-checks" };
-    const outcomes: CheckOutcome[] = [];
-    for (const check of checks) {
-      const outcome = await runSingleCheck(worktree, check, timeoutMs);
-      outcomes.push(outcome);
-      if (outcome.status === "unknown" || (options.failFast && outcome.status === "false")) break;
+    try {
+      if (!await isCleanAt(worktree, commit)) return { status: "unknown", checks: [], bindingSha256: bind(commit, "unknown", []), reason: "worktree-not-clean-before-checks" };
+      const outcomes: CheckOutcome[] = [];
+      for (const check of checks) {
+        const outcome = await runSingleCheck(worktree, check, timeoutMs);
+        outcomes.push(outcome);
+        if (!await present()) throw new Error("Check removed its checkout.");
+        if (outcome.status === "unknown" || (options.failFast && outcome.status === "false")) break;
+      }
+      if (!await isCleanAt(worktree, commit)) return { status: "unknown", checks: outcomes, bindingSha256: bind(commit, "unknown", outcomes), reason: "worktree-mutated-by-checks" };
+      const unknownOutcome = outcomes.find(item => item.status === "unknown");
+      if (unknownOutcome) return { status: "unknown", checks: outcomes, bindingSha256: bind(commit, "unknown", outcomes), reason: `${unknownOutcome.id}: ${unknownOutcome.reason ?? "unknown"}` };
+      const failedOutcome = outcomes.find(item => item.status === "false");
+      if (failedOutcome) {
+        return { status: "false", checks: outcomes, bindingSha256: bind(commit, "false", outcomes), reason: `${failedOutcome.id} exited ${failedOutcome.exitCode}${failedOutcome.outputExcerpt ? ": " + failedOutcome.outputExcerpt : ""}` };
+      }
+      return { status: "pass", checks: outcomes, bindingSha256: bind(commit, "pass", outcomes) };
+    } finally {
+      if (await present()) {
+        const removed = await runGit(repo, ["worktree", "remove", "--force", worktree], { timeoutMs: 15_000 });
+        if (removed.exitCode !== 0) throw new Error("Could not unregister the check worktree.");
+      }
     }
-    if (!await isCleanAt(worktree, commit)) return { status: "unknown", checks: outcomes, bindingSha256: bind(commit, "unknown", outcomes), reason: "worktree-mutated-by-checks" };
-    const unknownOutcome = outcomes.find((item) => item.status === "unknown");
-    if (unknownOutcome) return { status: "unknown", checks: outcomes, bindingSha256: bind(commit, "unknown", outcomes), reason: `${unknownOutcome.id}: ${unknownOutcome.reason ?? "unknown"}` };
-    const failedOutcome = outcomes.find((item) => item.status === "false");
-    if (failedOutcome) {
-      return { status: "false", checks: outcomes, bindingSha256: bind(commit, "false", outcomes), reason: `${failedOutcome.id} exited ${failedOutcome.exitCode}${failedOutcome.outputExcerpt ? ": " + failedOutcome.outputExcerpt : ""}` };
-    }
-    return { status: "pass", checks: outcomes, bindingSha256: bind(commit, "pass", outcomes) };
-  } finally {
-    await runGit(repo, ["worktree", "remove", "--force", worktree], { timeoutMs: 15_000 }).catch(() => undefined);
-    await rm(scratch, { recursive: true, force: true });
-  }
+  });
 }

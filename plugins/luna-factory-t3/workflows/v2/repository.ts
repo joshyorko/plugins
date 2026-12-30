@@ -1,6 +1,5 @@
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { withScratch } from "./scratch.ts";
 import { pinCandidateProgress, type CandidateCheck } from "./candidate.ts";
 import {
   digestPattern,
@@ -95,8 +94,7 @@ async function changes(repo: string, base: string, commit: string, paths: readon
 async function rebuild(input: RepositoryInput, base: string, proposed: string, paths: readonly string[]) {
   const { project, authority } = input;
   const edits = await changes(project, base, proposed, paths);
-  const directory = await mkdtemp(join(tmpdir(), "luna-factory-index-"));
-  try {
+  return withScratch("index", async ({ path: directory }) => {
     const index = join(directory, "index");
     await gitLine(project, ["read-tree", base], { index });
     const entries = edits.map(({ mode, blob, path }) => `${mode} ${blob}\t${path}\0`).join("");
@@ -106,9 +104,7 @@ async function rebuild(input: RepositoryInput, base: string, proposed: string, p
       "Receiver tree did not match the proposed tree.");
     const commit = await gitLine(project, ["commit-tree", tree, "-p", base, "-m", `Luna Factory candidate ${authority}`]);
     return { commit, tree, paths: edits.map(({ path }) => path).sort() };
-  } finally {
-    await rm(directory, { recursive: true, force: true });
-  }
+  });
 }
 
 export async function receiveBatch(

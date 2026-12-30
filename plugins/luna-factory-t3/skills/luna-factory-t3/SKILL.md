@@ -13,6 +13,8 @@ Use `luna-factory` (V2) for fixed reports and ordinary single-plan requests. Use
 2. Use `finish: "report"` for read-only work with `authorizedWritePaths: []` and no `checks`, `batches`, `route`, or `skipSemanticReview`. Use `finish: "candidate"` after the user explicitly authorizes literal paths and approved repository test commands (`checks`). Use a clean named branch. Authorized regular files can be added, modified, or deleted. Include both paths for a rename. A run supports up to 128 paths, eight ordered batches, eight approved test commands, and up to three `route` hops. Split larger work into dependent reviewed runs.
 3. Use one to eight mandatory criteria, ordered consecutively from `A1`. Keep credentials out of prompts, commands and receipts. Use fresh logical and start keys for a new task. Retry an ambiguous start with the identical key and payload.
 
+T3 owns managed worktrees. Give each worker a separate checkout and no cleanup rights over inherited directories, siblings or evidence. A writer needing scratch can create and clean only its own fresh leaf inside its checkout. Keep it out of the commit. Luna gives each approved command a separate temporary directory and removes it after the command exits.
+
 ## Adaptive V3
 
 For `$luna-factory-t3 V3`, build `{input, strategy}` with the same candidate input as V2. Omit `batches` and `skipSemanticReview`. Every staged commit needs deterministic checks and independent semantic review.

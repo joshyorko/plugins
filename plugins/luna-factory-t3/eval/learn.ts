@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { compete, freeze, release } from "./league.ts";
 import { replayV3 } from "./replay.ts";
 import { sha256, stableJson } from "../workflows/v2/git.ts";
+import { withScratch } from "../workflows/v2/scratch.ts";
 
 const families = ["ledger", "reconcile", "retire"];
 
@@ -57,10 +58,10 @@ export async function createTasks(directory: string) {
 
 type Task = Awaited<ReturnType<typeof createTasks>>["manifest"]["tasks"][number];
 
-async function attempt(task: Task, runId: string, directFirst: boolean, faulty: boolean) {
+async function attempt(task: Task, runId: string, directFirst: boolean, faulty: boolean, index: string) {
   const path = task.authorizedWritePaths[0];
   const git = (args: string[], input?: string) => execFileSync("git", ["-C", task.repo, ...args],
-    { encoding: "utf8", input, env: { ...process.env, GIT_INDEX_FILE: join(task.repo, ".git", runId) } }).trim();
+    { encoding: "utf8", input, env: { ...process.env, GIT_INDEX_FILE: index } }).trim();
   const replay = await replayV3((name, args) => {
     const head = args.workspace.baseRef;
     if (name.endsWith("-plan")) return { diagnosis: task.objective, approaches: [{
@@ -109,7 +110,7 @@ export async function learn(directory: string) {
       const task = manifest.tasks.find(task => task.id === job.task)!;
       const faulty = job.model === "shortcut";
       const single = direct.has(task.id) || (job.model === change && change === task.id) || faulty;
-      const observed = await attempt(task, runId, single, faulty);
+      const observed = await withScratch("attempt", ({ path }) => attempt(task, runId, single, faulty, join(path, "index")));
       if (job.model === plan.subject.model && !tried.has(task.id)) {
         const planning = observed.steps.filter(step => step.endsWith("-plan")).length;
         if (planning) opportunities.set(task.id, planning);

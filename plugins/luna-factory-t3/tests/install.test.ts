@@ -25,6 +25,7 @@ test("installs the selected commit's V1, V2 and opt-in V3 with their canonical a
       "luna-factory-v2.ts": "plugins/luna-factory-t3/workflows/luna-factory-v2.ts",
       "v3/engine.ts": "plugins/luna-factory-t3/workflows/v3/engine.ts",
       "v2/git.ts": "plugins/luna-factory-t3/workflows/v2/git.ts",
+      "v2/scratch.ts": "plugins/luna-factory-t3/workflows/v2/scratch.ts",
       "v2/proof.ts": "plugins/luna-factory-t3/workflows/v2/proof.ts",
       "v2/checks.ts": "plugins/luna-factory-t3/workflows/v2/checks.ts",
       "v2/convergence.ts": "plugins/luna-factory-t3/workflows/v2/convergence.ts",
@@ -51,6 +52,18 @@ test("installs the selected commit's V1, V2 and opt-in V3 with their canonical a
     const unsupported = spawnSync("bash", [installer, "--v2"], { cwd: repo, env, encoding: "utf8" });
     assert.equal(unsupported.status, 2, unsupported.stderr);
     const installedSkill = await readFile(join(skill, "SKILL.md"), "utf8");
+    const installed = await import(join(workflows, "v2/checks.ts"));
+    const fixture = join(root, "fixture");
+    execFileSync("git", ["init", "-qb", "main", "--template=", fixture]);
+    execFileSync("git", ["-C", fixture, "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false",
+      "-c", "user.name=Fixture", "-c", "user.email=test@example.invalid", "commit", "--allow-empty", "-qm", "fixture"]);
+    const base = execFileSync("git", ["-C", fixture, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+    const check = await installed.runApprovedChecks(fixture, base, [{
+      id: "private-temp", argv: [process.execPath, "-e", "console.log(require('node:os').tmpdir())"],
+    }]);
+    assert.equal(check.status, "pass", check.reason);
+    assert.notEqual(check.checks[0].outputExcerpt, tmpdir());
+    await assert.rejects(readFile(check.checks[0].outputExcerpt), { code: "ENOENT" });
     assert.match(installedSkill, /t3 workflow start luna-factory --key/);
     assert.match(installedSkill, /t3 workflow start luna-factory-v3 --key/);
     for (const option of ["directFirst", "maxAgentSteps", "reviewPacket", "reviewChecks",

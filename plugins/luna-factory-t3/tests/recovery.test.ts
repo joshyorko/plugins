@@ -12,6 +12,12 @@ const id = "8".repeat(32);
 const writer = "r1-1-batch-1", reviewer = "r1-1-review";
 const staged = "refs/luna-factory/candidates/" + id;
 
+// The fixture owns the database. A killed boot leaves only its private leaf for fixture teardown.
+function bootEnvironment(database: string) {
+  const leaf = mkdtempSync(database + ".tmp-");
+  return { ...process.env, TMPDIR: leaf, TMP: leaf, TEMP: leaf, TEMPDIR: leaf };
+}
+
 function fixture(t: TestContext) {
   const dir = mkdtempSync(join(tmpdir(), "luna-crash-"));
   const project = join(dir, "repo");
@@ -40,7 +46,9 @@ function fixture(t: TestContext) {
   db.exec("CREATE TABLE workflow_runs(payload TEXT,store TEXT,result TEXT); CREATE TABLE workflow_steps(name TEXT PRIMARY KEY,result TEXT);");
   db.prepare("INSERT INTO workflow_runs VALUES(?, '[]', NULL)").run(JSON.stringify({ id, input, strategy, proposal }));
   const boot = (cut = "", review = "pass") => {
-    const p = spawnSync(process.execPath, [worker, path, cut, review], { encoding: "utf8", timeout: 20_000 });
+    const p = spawnSync(process.execPath, [worker, path, cut, review], {
+      env: bootEnvironment(path), encoding: "utf8", timeout: 20_000,
+    });
     if (p.error) throw p.error;
     if (cut) { assert.equal(p.signal, "SIGKILL", p.stderr + p.stdout); return; }
     assert.equal(p.status, 0, p.stderr);
@@ -123,7 +131,9 @@ for (const cut of ["after:" + reviewer, "before:r1-checkpoint", "after:r1-checkp
 }
 
 async function race(path: string) {
-  const children = [0, 1].map(() => fork(worker, [path, "race"], { silent: true, timeout: 20_000 }));
+  const children = [0, 1].map(() => fork(worker, [path, "race"], {
+    env: bootEnvironment(path), silent: true, timeout: 20_000,
+  }));
   const results = children.map(async child => {
     let out = "", err = "";
     child.stdout!.on("data", data => out += data);

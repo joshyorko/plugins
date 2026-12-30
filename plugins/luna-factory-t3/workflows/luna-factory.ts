@@ -121,6 +121,7 @@ const asJson = (value: unknown) => JSON.stringify(value);
 const authority = `Keep work local to the assigned T3 worktree and objective. No push, PR, issue changes,
 merge to a shared branch, deploy, credentials, destructive operations, persistent background tasks,
 out-of-repo writes, or any other external effects. No delegation or successor missions from agents.
+T3 owns the checkout. Clean only scratch you created here. Never remove inherited or shared directories.
 Use Git with hooks and commit signing disabled for local commits. T3 worktree Git metadata can
 be read-only in the sandbox. For a specifically authorized local index/commit/cherry-pick that
 hits this boundary, request native Codex approval for that exact command using the shell tool's
