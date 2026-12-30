@@ -158,6 +158,54 @@ test("a deterministic failure skips later work, escalates and retains only an in
   assert.equal(f.record(1).decisions[0].status, "rejected");
 });
 
+test("one direct task spends only a writer and independent review, even on replay", async t => {
+  const f = await fixture(t);
+  Object.assign(f.strategy, { directFirst: true, candidates: 1, maxAgentSteps: 2 });
+  const result = await f.run();
+  assert.equal(result.result, "review");
+  assert.deepEqual([...f.metadata.keys()], ["r1-1-batch-1", "r1-1-review"]);
+  assert.equal(result.agentSteps, 2);
+  assert.equal(f.record(1).charges.length, 2);
+  assert.equal(f.git("show", result.review.record.commit + ":value"), "9");
+  assert.equal(f.metadata.get("r1-1-review").workspace.baseRef, result.review.record.commit);
+  assert.deepEqual(await f.run(), result);
+  assert.equal(f.git("rev-parse", "HEAD"), f.input.base);
+});
+
+test("a rejected direct change goes back to planning with its failure and the remaining budget", async t => {
+  for (const allowance of [3, 4]) {
+    const f = await fixture(t);
+    Object.assign(f.strategy, { directFirst: true, candidates: 1, maxAgentSteps: allowance });
+    f.changes["r1-1-batch-1"] = "11";
+    const result = await f.run();
+    assert.equal(result.result, allowance === 3 ? "exhausted" : "review");
+    assert.equal(f.metadata.size, allowance === 3 ? 1 : 4);
+    if (allowance === 4) assert.match(f.metadata.get("r2-plan").brief, /Rejected by test/);
+  }
+});
+
+test("reserve all writers and reviewers before admitting a round, even across two arms", async t => {
+  for (const allowance of [0, 4, -1, 2.5]) {
+    const f = await fixture(t);
+    f.strategy.maxAgentSteps = allowance;
+    assert.equal((await f.run()).result, [0, 4].includes(allowance) ? "exhausted" : "blocked");
+    assert.equal(f.metadata.size, 0);
+  }
+  const f = await fixture(t);
+  f.strategy.maxAgentSteps = 5;
+  f.input.authorizedWritePaths.push("copy");
+  f.hooks["r1-plan"] = () => ({ diagnosis: "Split work", approaches: ["a", "b"].map(hypothesis => ({
+    hypothesis, tasks: ["value", "copy"].map(id => ({ id, paths: [id], criterion: "A1", instruction: "Change", dependsOn: [] })),
+  })) });
+  const result = await f.run();
+  assert.equal(result.result, "exhausted");
+  assert.equal(result.exhausted, "agent-steps");
+  assert.equal(result.agentSteps, 1);
+  assert.deepEqual([...f.metadata.keys()], ["r1-plan"]);
+  assert.equal(f.record(1).charges.length, 1);
+  assert.equal(f.record(1).selected, null);
+});
+
 test("a stop request during a round allows both arms to finish and prevents the next plan", async t => {
   const f = await fixture(t);
   Object.assign(f.strategy, { mode: "performance", metric });
