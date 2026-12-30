@@ -13,7 +13,7 @@ async function scratch(t: TestContext) {
   return join(root, "universe");
 }
 
-test("real V3 receivers reject a public-only shortcut, then advance one measured change per generation", async t => {
+test("real T3 receivers reject a public-only shortcut, then advance one measured change per generation", async t => {
   const dir = await scratch(t);
   const { decisions, billedUsd } = await learn(dir);
   assert.equal(billedUsd, null);

@@ -9,13 +9,13 @@ import {
   type CandidateTask,
   type ConvergenceState,
   type FrozenObjective,
-} from "../workflows/v2/convergence.ts";
+} from "../workflows/lib/convergence.ts";
 
 const subject = "a".repeat(40);
 const nextSubject = "b".repeat(40);
 
 const baseObjective: FrozenObjective = {
-  id: "v2-01",
+  id: "task-01",
   generation: 7,
   criterionIds: ["A1", "A2"],
   authorizedWritePaths: ["src/kernel.ts", "src/tests.ts", "src", "src/child/file.ts"],

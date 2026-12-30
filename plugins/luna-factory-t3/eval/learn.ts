@@ -4,9 +4,9 @@ import { randomInt } from "node:crypto";
 import { mkdir, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { compete, freeze, release } from "./league.ts";
-import { replayV3 } from "./replay.ts";
-import { sha256, stableJson } from "../workflows/v2/git.ts";
-import { withScratch } from "../workflows/v2/scratch.ts";
+import { replayFactory } from "./replay.ts";
+import { sha256, stableJson } from "../workflows/lib/git.ts";
+import { withScratch } from "../workflows/lib/scratch.ts";
 
 const families = ["ledger", "reconcile", "retire"];
 
@@ -62,7 +62,7 @@ async function attempt(task: Task, runId: string, directFirst: boolean, faulty: 
   const path = task.authorizedWritePaths[0];
   const git = (args: string[], input?: string) => execFileSync("git", ["-C", task.repo, ...args],
     { encoding: "utf8", input, env: { ...process.env, GIT_INDEX_FILE: index } }).trim();
-  const replay = await replayV3((name, args) => {
+  const replay = await replayFactory((name, args) => {
     const head = args.workspace.baseRef;
     if (name.endsWith("-plan")) return { diagnosis: task.objective, approaches: [{
       hypothesis: "Apply a single report change", tasks: [{ id: "report", criterion: "A1",

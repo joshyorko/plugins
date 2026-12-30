@@ -3,8 +3,8 @@ import { withScratch } from "./scratch.ts";
 import { isAbsolute, join } from "node:path";
 import { digestPattern, idPattern, isLiteralPath, objectId, runGit, sha256, stableJson, type GitResult } from "./git.ts";
 
-const FORMAT = "luna-factory-proof/v2";
-const PRODUCER = "luna-factory-t3/workflows/v2/proof.ts";
+const FORMAT = "luna-factory-t3/proof";
+const PRODUCER = "luna-factory-t3/workflows/lib/proof.ts";
 const MAX_PREDICATES = 8;
 const criterionPattern = /^A[1-9][0-9]*$/;
 const operationPattern = /^[a-zA-Z0-9][a-zA-Z0-9:._/-]{0,127}$/;

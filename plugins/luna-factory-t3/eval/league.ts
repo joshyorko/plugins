@@ -1,10 +1,10 @@
 import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
-import { withScratch } from "../workflows/v2/scratch.ts";
+import { withScratch } from "../workflows/lib/scratch.ts";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { loadTask, scoreTask, verified, type EvalTask } from "./eval.ts";
-import { runApprovedChecks } from "../workflows/v2/checks.ts";
+import { runApprovedChecks } from "../workflows/lib/checks.ts";
 import { decide, publish, successor, type Result, type Subject } from "./promotion.ts";
-import { gitBuffer, gitLine, idPattern, objectId, requireCondition, sha256, stableJson } from "../workflows/v2/git.ts";
+import { gitBuffer, gitLine, idPattern, objectId, requireCondition, sha256, stableJson } from "../workflows/lib/git.ts";
 
 type Manifest = {
   tasks: EvalTask[];
@@ -53,8 +53,8 @@ async function fingerprint(manifest: Manifest) {
       }
     }
   }
-  const sources = ["league.ts", "eval.ts", "promotion.ts", "replay.ts", "../workflows/v3/engine.ts",
-    ...["git", "scratch", "checks", "proof", "repository", "candidate", "convergence"].map(name => "../workflows/v2/" + name + ".ts")];
+  const sources = ["league.ts", "eval.ts", "promotion.ts", "replay.ts", "../workflows/lib/engine.ts",
+    ...["git", "scratch", "checks", "proof", "repository", "candidate", "convergence"].map(name => "../workflows/lib/" + name + ".ts")];
   const verifier = await Promise.all(sources.map(async name => sha256(await readFile(join(import.meta.dirname, name)))));
   return digest({ manifest, oracles, verifier, node: process.version });
 }

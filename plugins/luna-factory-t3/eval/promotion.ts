@@ -1,7 +1,7 @@
 import { link, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { withScratch } from "../workflows/v2/scratch.ts";
-import { digestPattern, requireCondition, sha256, stableJson } from "../workflows/v2/git.ts";
+import { withScratch } from "../workflows/lib/scratch.ts";
+import { digestPattern, requireCondition, sha256, stableJson } from "../workflows/lib/git.ts";
 
 export type Subject = { suite: string; generation: number; model: string };
 export type Result = {

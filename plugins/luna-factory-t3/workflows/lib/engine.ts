@@ -1,7 +1,7 @@
-import { decideAdmission, type AttemptReceipt, type CandidateTask, type FrozenObjective } from "../v2/convergence.ts";
-import { planBatches, type Batch } from "../v2/repository.ts";
-import { requireCondition, sha256, stableJson } from "../v2/git.ts";
-import type { ApprovedChecksResult } from "../v2/checks.ts";
+import { decideAdmission, type AttemptReceipt, type CandidateTask, type FrozenObjective } from "./convergence.ts";
+import { planBatches, type Batch } from "./repository.ts";
+import { requireCondition, sha256, stableJson } from "./git.ts";
+import type { ApprovedChecksResult } from "./checks.ts";
 
 export type Task = Batch & { criterion: string; instruction: string };
 export type Approach = { hypothesis: string; tasks: readonly Task[] };
@@ -9,18 +9,28 @@ export type Metric = { direction: "min" | "max"; target: number; minimumGain: nu
 export type Usage = { tokens: number | null; costUsd: number | null };
 export type Charge = Usage & { step: string; model: string };
 
+export const taskLimit = 1600;
+export const summaryLimit = 1200;
+export class PlanFormatError extends Error {}
+
 // Alternative solutions own separate worktrees. Overlap is forbidden inside each solution.
 export function validatePlan(objective: FrozenObjective, approaches: readonly Approach[], count: number) {
   requireCondition(approaches.length === count && [1, 2].includes(count), "Unexpected candidate count.");
   const unique = new Set<string>();
   for (const approach of approaches) {
+    if (approach.tasks.length < 1 || approach.tasks.length > 8) {
+      throw new PlanFormatError("Supply 1–8 tasks per approach.");
+    }
     const key = approach.hypothesis.trim().toLowerCase();
-    requireCondition(key.length > 0 && key.length <= 1200 && !unique.has(key), "Expected distinct hypotheses.");
+    if (key.length > summaryLimit) throw new PlanFormatError("Shorten each hypothesis to 1200 characters.");
+    requireCondition(key.length > 0 && !unique.has(key), "Expected distinct hypotheses.");
     unique.add(key);
     planBatches(objective.authorizedWritePaths, approach.tasks);
     for (const task of approach.tasks) {
-      requireCondition(objective.criterionIds.includes(task.criterion) && task.instruction.trim().length > 0 &&
-        task.instruction.length <= 1600, "Invalid criterion or task.");
+      if (!objective.criterionIds.includes(task.criterion)) throw new PlanFormatError("Use a listed criterion ID.");
+      if (!task.instruction.trim() || task.instruction.length > taskLimit) {
+        throw new PlanFormatError("Use 1–1600 characters per task instruction.");
+      }
     }
   }
 }
@@ -45,6 +55,18 @@ export function admitBatch(objective: FrozenObjective, item: Task, prior: readon
 export function completeOutput(item: ApprovedChecksResult["checks"][number]) {
   return item.status === "pass" && item.exitCode === 0 && item.stderrSha256 === sha256("") &&
     [item.outputExcerpt, item.outputExcerpt + "\n", item.outputExcerpt + "\r\n"].some(s => sha256(s) === item.stdoutSha256);
+}
+
+// The caller separately authorizes each diagnostic source. Never forward an
+// unbound excerpt, mixed streams, terminal control sequences or path-bearing lines.
+export function repairDiagnostic(item: ApprovedChecksResult["checks"][number]) {
+  if (item.status !== "false" || !item.outputExcerpt) return undefined;
+  const empty = sha256("");
+  const digest = item.stdoutSha256 === empty ? item.stderrSha256 : item.stderrSha256 === empty ? item.stdoutSha256 : null;
+  if (!["", "\n", "\r\n"].some(end => sha256(item.outputExcerpt + end) === digest)) return undefined;
+  const lines = item.outputExcerpt.split(/\r?\n/).filter(line => line.trim() &&
+    !/[\/\\@\x00-\x1f\x7f]|(?:token|secret|password|credential|authorization|bearer|api[-_ ]?key)|[\w-]{40,}/i.test(line));
+  return lines.slice(-4).join("\n").slice(0, 600) || undefined;
 }
 
 export function measurement(result: ApprovedChecksResult): number {

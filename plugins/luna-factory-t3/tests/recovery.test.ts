@@ -58,7 +58,7 @@ function fixture(t: TestContext) {
   const publications = () => readFileSync(join(project, ".git/logs", staged), "utf8").trim().split("\n").length;
   const replaceCharges = (modify: (charges: { step: string }[]) => void) => {
     const state = new Map<string, string>(JSON.parse(String(db.prepare("SELECT store FROM workflow_runs").get()!.store)));
-    const key = "luna-factory/v3/" + id + "/rounds/1";
+    const key = "luna-factory-t3/" + id + "/rounds/1";
     const round = JSON.parse(state.get(key)!);
     modify(round.charges);
     state.set(key, JSON.stringify(round));
@@ -122,7 +122,7 @@ for (const cut of ["after:" + reviewer, "before:r1-checkpoint", "after:r1-checkp
     assert.equal(result.result, "blocked");
     assert.deepEqual(f.boot(), result);
     const store = new Map(JSON.parse(String(f.db.prepare("SELECT store FROM workflow_runs").get()!.store)));
-    const round = JSON.parse(String(store.get("luna-factory/v3/" + id + "/rounds/1")));
+    const round = JSON.parse(String(store.get("luna-factory-t3/" + id + "/rounds/1")));
     assert.equal(round.selected, null);
     assert.equal(round.charges.length, 2);
     assert.deepEqual(f.calls(), [writer, reviewer]);
@@ -213,7 +213,7 @@ test("a stale legacy cursor cannot make the same failed review billable again", 
   const f = fixture(t);
   f.boot("after:r1-checkpoint", "failed");
   const state = new Map<string, unknown>(JSON.parse(String(f.db.prepare("SELECT store FROM workflow_runs").get()!.store)));
-  state.set("luna-factory/v3/" + id + "/latest", 0);
+  state.set("luna-factory-t3/" + id + "/latest", 0);
   f.db.prepare("UPDATE workflow_runs SET store=?").run(JSON.stringify([...state]));
   f.db.prepare("DELETE FROM workflow_steps WHERE name=?").run(reviewer);
   assert.equal(f.boot().result, "blocked");

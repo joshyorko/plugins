@@ -96,53 +96,6 @@
       "category": "Productivity"
     },
     {
-      "name": "luna-factory",
-      "description": "Luna-first orchestration with a local Rust control plane, durable runs, and an MCP Apps workbench.",
-      "tags": [
-        "codex",
-        "luna",
-        "multi-agent",
-        "orchestration",
-        "delegation",
-        "verification",
-        "developer-tools",
-        "mcp",
-        "mcp-apps",
-        "rust"
-      ],
-      "interface": {
-        "displayName": "Luna Factory",
-        "shortDescription": "Luna runs and control",
-        "longDescription": "One Luna Factory plugin combines the canonical Luna-first orchestration skill, a local Rust MCP runtime, and an MCP Apps workbench. Start bounded runs in approved repositories, inspect durable progress and evidence, and steer, stop, or resume the native Codex owner. Direct skill invocation remains available; using the runtime requires an explicit request. Local operator configuration and supported Codex capabilities are required. ChatGPT connectivity requires the official Secure MCP Tunnel and account-specific setup.",
-        "developerName": "Josh Yorko",
-        "category": "Developer Tools",
-        "capabilities": [
-          "Read",
-          "Write"
-        ],
-        "websiteURL": "https://github.com/joshyorko/plugins",
-        "privacyPolicyURL": "https://github.com/joshyorko/plugins",
-        "termsOfServiceURL": "https://github.com/joshyorko/plugins",
-        "defaultPrompt": [
-          "Use $luna-factory to own this objective and delegate economical READY work.",
-          "Use the Luna Factory runtime to start a bounded run in an approved repository.",
-          "Open Luna Factory and show my active runs and any decision that needs me."
-        ],
-        "brandColor": "#4B55C8",
-        "logo": "./assets/logo.png",
-        "composerIcon": "./assets/logo.png"
-      },
-      "source": {
-        "source": "local",
-        "path": "./plugins/luna-factory"
-      },
-      "policy": {
-        "installation": "AVAILABLE",
-        "authentication": "ON_INSTALL"
-      },
-      "category": "Developer Tools"
-    },
-    {
       "name": "luna-factory-t3",
       "description": "Luna Factory's canonical orchestration policy on T3 Code's native durable workflows.",
       "tags": [

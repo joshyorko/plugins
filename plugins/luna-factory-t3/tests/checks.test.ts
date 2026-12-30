@@ -4,8 +4,8 @@ import { lstat, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, symlink
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
-import { runApprovedChecks } from "../workflows/v2/checks.ts";
-import { withScratch } from "../workflows/v2/scratch.ts";
+import { runApprovedChecks } from "../workflows/lib/checks.ts";
+import { withScratch } from "../workflows/lib/scratch.ts";
 
 const git = (repo: string, ...args: string[]) => execFileSync("git", [
   "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgSign=false",

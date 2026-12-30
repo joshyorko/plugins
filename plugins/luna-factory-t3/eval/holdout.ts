@@ -5,19 +5,19 @@ import { copyFile, mkdir, readFile, realpath, writeFile } from "node:fs/promises
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
-import { isReview } from "../workflows/v2/candidate.ts";
-import { gitBuffer, gitLine, objectId, runIdPattern, sha256, stableJson } from "../workflows/v2/git.ts";
-import { withScratch } from "../workflows/v2/scratch.ts";
+import { isReview } from "../workflows/lib/candidate.ts";
+import { gitBuffer, gitLine, objectId, runIdPattern, sha256, stableJson } from "../workflows/lib/git.ts";
+import { withScratch } from "../workflows/lib/scratch.ts";
 import { adversarial, controls, workload, type Scenario } from "./world.ts";
 
 const pkg = "plugins/luna-factory-t3";
-const allowed = ["workflows/luna-factory-v2.ts", "workflows/v3/engine.ts"];
+const allowed = ["workflows/luna-factory-t3.ts", "workflows/lib/engine.ts"];
 const cases = [...workload, ...controls, ...adversarial];
 const fixtures = ["eval/replay.ts", "eval/world.ts"];
 type Row = { kind: Scenario; seed: number; steps: number; briefBytes: number; outcome: string; contract: string };
 
 async function verifierDigest() {
-  return sha256(stableJson(await Promise.all(["holdout.ts", "world.ts", "replay.ts", "../workflows/v2/scratch.ts"]
+  return sha256(stableJson(await Promise.all(["holdout.ts", "world.ts", "replay.ts", "../workflows/lib/scratch.ts"]
     .map(file => readFile(join(import.meta.dirname, file), "utf8")))));
 }
 
@@ -37,14 +37,8 @@ async function prepareArm(project: string, head: string, folder: string) {
   const paths = (await gitLine(project, ["ls-tree", "-r", "--name-only", head, "--", pkg + "/workflows"]))
     .split("\n").map(p => p.slice(pkg.length + 1));
   assert.ok(allowed.every(file => paths.includes(file)));
-  // Older pinned projects predate the fixture's scratch helper. Preserve every existing Git blob.
-  const helper = "workflows/v2/scratch.ts";
-  if (!paths.includes(helper)) {
-    await mkdir(join(folder, "workflows/v2"), { recursive: true });
-    await copyFile(join(import.meta.dirname, "..", helper), join(folder, helper));
-  }
   for (const file of [...paths, ...fixtures]) {
-    assert.match(file, /^(workflows|eval)\/(?:v[23]\/)?[a-z0-9-]+\.ts$/);
+    assert.match(file, /^(workflows|eval)\/(?:lib\/)?[a-z0-9-]+\.ts$/);
     const dest = join(folder, file);
     await mkdir(dirname(dest), { recursive: true });
     if (fixtures.includes(file)) await copyFile(join(import.meta.dirname, "..", file), dest);
@@ -75,7 +69,7 @@ export async function holdout(project: string, run: string, id: string, base: st
   const git = (...args: string[]) => gitLine(project, args);
   assert.equal(await git("rev-parse", "refs/luna-factory/reviews/" + run), id);
   const review = JSON.parse(await git("cat-file", "blob", id));
-  assert.ok(isReview(review) && "paths" in review && review.project === await realpath(project) &&
+  assert.ok(isReview(review) && review.project === await realpath(project) &&
     review.runId === run && review.base === base);
   const head = review.commit;
   assert.equal(await git("rev-list", "--parents", "-n1", head), head + " " + base);

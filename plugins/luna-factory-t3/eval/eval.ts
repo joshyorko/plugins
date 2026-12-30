@@ -1,9 +1,9 @@
 import { appendFile, mkdir, readFile, realpath } from "node:fs/promises";
 import { dirname, isAbsolute, resolve } from "node:path";
-import { runApprovedChecks, validChecks, type ApprovedCheck } from "../workflows/v2/checks.ts";
-import { total as sumUsage, type Charge, type Usage } from "../workflows/v3/engine.ts";
-import { digestPattern, isLiteralPath, objectId, runGit, runIdPattern, sha256, stableJson } from "../workflows/v2/git.ts";
-import { executeProofs } from "../workflows/v2/proof.ts";
+import { runApprovedChecks, validChecks, type ApprovedCheck } from "../workflows/lib/checks.ts";
+import { total as sumUsage, type Charge, type Usage } from "../workflows/lib/engine.ts";
+import { digestPattern, isLiteralPath, objectId, runGit, runIdPattern, sha256, stableJson } from "../workflows/lib/git.ts";
+import { executeProofs } from "../workflows/lib/proof.ts";
 import { agentRound } from "./replay.ts";
 
 export interface EvalTask {
@@ -256,8 +256,8 @@ export function summarizeUsage(entries: readonly { key: string; value: string }[
   const rounds = entries.map(({ key, value }) => {
     const row: { runId: string; round: number; charges: Charge[]; authority: string } = JSON.parse(value);
     if (!runIdPattern.test(row.runId) || !Number.isSafeInteger(row.round) || row.round < 1 ||
-        key !== `luna-factory/v3/${row.runId}/rounds/${row.round}` || !digestPattern.test(row.authority) ||
-        !Array.isArray(row.charges) || !row.charges.length) throw Error("Invalid V3 checkpoint.");
+        key !== `luna-factory-t3/${row.runId}/rounds/${row.round}` || !digestPattern.test(row.authority) ||
+        !Array.isArray(row.charges) || !row.charges.length) throw Error("Invalid T3 checkpoint.");
     return row;
   }).sort((a, b) => a.round - b.round);
   if (!rounds.length) throw Error("No round checkpoints.");

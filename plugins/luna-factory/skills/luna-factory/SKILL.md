@@ -103,7 +103,6 @@ Every worker packet has:
 ```text
 OBJECTIVE:
 SCOPE / NON-OWNERSHIP:
-SCRATCH OWNER / PRIVATE DIRECTORY (or none):
 RELEVANT FILES OR COMPONENTS:
 CONSTRAINTS / DEPENDENCIES:
 ACCEPTANCE CRITERIA:
@@ -111,8 +110,6 @@ ALLOWED MUTATIONS:
 REQUIRED EVIDENCE:
 STOP / ESCALATION CONDITIONS:
 ```
-
-Default to no scratch. When a worker needs temporary files, allocate a fresh private directory per worker and attempt. Pass only that directory through the child's temporary environment. If the host controls the environment, have the worker create a private leaf in its assigned workspace. Only the creator cleans up that leaf. Inherited roots, sibling directories, worktrees and evidence belong to their owners. Return durable evidence before cleanup.
 
 Require this receipt:
 

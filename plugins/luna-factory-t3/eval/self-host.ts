@@ -1,10 +1,10 @@
 import { execFileSync } from "node:child_process";
 import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { objectId, sha256 } from "../workflows/v2/git.ts";
+import { objectId, sha256 } from "../workflows/lib/git.ts";
 
 const pkg = "plugins/luna-factory-t3";
-const files = [pkg + "/workflows", pkg + "/tests/v3.test.ts", pkg + "/eval/replay.ts", pkg + "/eval/world.ts"];
+const files = [pkg + "/workflows", pkg + "/tests/workflow.test.ts", pkg + "/eval/replay.ts", pkg + "/eval/world.ts"];
 
 export async function prepare(directory: string, revision: string) {
   if (!objectId.test(revision)) throw Error("Supply an exact commit.");
@@ -20,10 +20,10 @@ export async function prepare(directory: string, revision: string) {
   git("config", "user.name", "Luna Lab");
   git("config", "user.email", "lab@example.invalid");
   const header = 'import { suite, controls, workload } from "./' + pkg + '/eval/world.ts";\n';
-  const entry = pkg + "/workflows/luna-factory-v2.ts";
+  const entry = pkg + "/workflows/luna-factory-t3.ts";
   const marker = "const strategySchema =";
   const prefix = (await readFile(join(project, entry), "utf8")).split(marker);
-  if (prefix.length !== 2) throw Error("Cannot pin the V2 implementation boundary.");
+  if (prefix.length !== 2) throw Error("Cannot pin the validation boundary.");
   await writeFile(project + "/verify.mjs", header + [
     'import { readFileSync } from "node:fs";',
     'import { createHash } from "node:crypto";',
@@ -34,7 +34,7 @@ export async function prepare(directory: string, revision: string) {
     'const checks = await suite(controls, 151);',
     'const jobs = await suite(workload, 151);',
     'console.log(JSON.stringify({ source: "Frozen replay. Scheduler and agent replies simulated.",',
-    '  invariants: "Unchanged V2 prefix. For each job the observer checked a Git writer change, receiver proof, public checks before independent review of the exact staged head, no new branch and identical replay. All observed agent steps matched ledger entries.",',
+    '  invariants: "Unchanged validation rules. For each job the observer checked a Git writer change, receiver proof, public checks before independent review of the exact staged head, no new branch and identical replay. All observed agent steps matched ledger entries.",',
     '  jobs: jobs.map(({kind, observed, outcome}) => ({kind, observed, outcome})),',
     '  controls: checks.map(({kind, outcome}) => [kind, outcome]) }));',
     "",
@@ -44,25 +44,25 @@ export async function prepare(directory: string, revision: string) {
   git("add", "--", ...files, "verify.mjs", "measure.mjs");
   git("commit", "-qm", "Freeze factory workload from " + revision);
   const base = git("rev-parse", "HEAD");
-  const allowed = [pkg + "/workflows/luna-factory-v2.ts", pkg + "/workflows/v3/engine.ts"];
+  const allowed = [pkg + "/workflows/luna-factory-t3.ts", pkg + "/workflows/lib/engine.ts"];
   const logicalKey = "factory-" + base.slice(0, 20);
   const route = [{ instanceId: "codex", model: "gpt-6-luna", effort: "high" }];
   return {
     input: {
       project, base, logicalKey, generation: 1, finish: "candidate", route,
-      objective: "Reduce real V3 agent dispatches for routine, fully specified repository changes. " +
+      objective: "Reduce real T3 agent dispatches for routine, fully specified repository changes. " +
         "One approach, one task owning both files. Workload is a single-candidate, single-file feature, reproduced defect and deletion. " +
         "Investigate when planning is redundant. Preserve explicit planner and directFirst choices, retries and every independent review. " +
         "Measure only actual dispatches on identical successful work. Never special-case the fixture, tests, model, prompts or filenames.",
       acceptance: [
-        { id: "A1", text: "Reduce dispatches on the frozen workload by a general V3 change. Every outcome still has a real writer, proof, checks, and a separate exact-head reviewer." },
+        { id: "A1", text: "Reduce dispatches on the frozen workload by a general T3 change. Every outcome still has a real writer, proof, checks, and a separate exact-head reviewer." },
         { id: "A2", text: "Respect explicit planner selection and opt-outs. Preserve budget, multi-candidate isolation, repair and all scope and stop gates. Never treat unknown or veto as success." },
-        { id: "A3", text: "No fixture detection, fake charges, check suppression or metric edits. Every actual agent attempt still appears in its round ledger. V1 and V2 retain their behavior." },
+        { id: "A3", text: "No fixture detection, fake charges, check suppression or metric edits. Every actual agent attempt still appears in its round ledger." },
       ],
       authorizedWritePaths: allowed,
       checks: [
         { id: "controls", argv: ["node", "verify.mjs"] },
-        { id: "regression", argv: ["node", "--test", pkg + "/tests/v3.test.ts"] },
+        { id: "regression", argv: ["node", "--test", pkg + "/tests/workflow.test.ts"] },
       ],
     },
     strategy: { mode: "performance", candidates: 1, maxRounds: 3, maxNoImprovementRounds: 2,

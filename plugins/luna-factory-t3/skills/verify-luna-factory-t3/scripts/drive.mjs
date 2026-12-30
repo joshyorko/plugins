@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { withScratch } from "../../../workflows/v2/scratch.ts";
+import { withScratch } from "../../../workflows/lib/scratch.ts";
 
 const pkg = resolve(import.meta.dirname, "../../..");
 const lab = join(pkg, "eval");

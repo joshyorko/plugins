@@ -18,7 +18,7 @@ test("local usage export binds the exact provider turn, never exports prompt tex
     CREATE TABLE orchestration_v2_projection_turn_items(thread_id,run_id,provider_turn_id,type);
     CREATE TABLE orchestration_v2_projection_provider_turns(thread_id,provider_turn_id,status,payload_json);
   `);
-  journal.prepare("INSERT INTO workflow_runs VALUES(?,'luna-factory-v3',3,'completed')").run(run);
+  journal.prepare("INSERT INTO workflow_runs VALUES(?,'luna-factory-t3',3,'completed')").run(run);
   ["r1-plan", "r1-1-batch-1", "r1-1-review"].forEach((name, i) => {
     journal.prepare("INSERT INTO workflow_steps VALUES(?,?,'completed',?,'same',?,'agent',?)").run(run, name, i === 1 ? 2 : 1, i, i);
     journal.prepare("INSERT INTO orchestration_v2_projection_turn_items VALUES('same',?,?,'command_execution')").run(i, i + 1);

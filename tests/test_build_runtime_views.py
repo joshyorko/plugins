@@ -74,14 +74,16 @@ class RuntimeViewsTest(unittest.TestCase):
             Path(active_link.readlink()),
         )
 
-    def test_repository_catalog_discovers_luna_factory(self) -> None:
+    def test_repository_catalog_discovers_only_luna_factory_t3(self) -> None:
         catalog = json.loads(build_runtime_views.CATALOG_PATH.read_text())
 
         canonical, standalone = build_runtime_views.collect_skills(catalog)
 
-        expected = build_runtime_views.ROOT / "plugins" / "luna-factory" / "skills" / "luna-factory"
-        self.assertEqual(expected, canonical["luna-factory"])
-        self.assertEqual(expected, standalone["luna-factory"])
+        expected = build_runtime_views.ROOT / "plugins" / "luna-factory-t3" / "skills" / "luna-factory-t3"
+        self.assertNotIn("luna-factory", canonical)
+        self.assertNotIn("luna-factory", standalone)
+        self.assertEqual(expected, canonical["luna-factory-t3"])
+        self.assertEqual(expected, standalone["luna-factory-t3"])
 
 
 if __name__ == "__main__":

@@ -46,7 +46,7 @@ After an intentional contract change, update the model, tests and mutants togeth
 Last synchronized at `c0d6f2e33b4bed09b5c6a62c4afd9b48fbe2b38d`. A restart must never bill the same missing review twice or stage a stale, failed or unverified change.
 
 ```sh
-node --test plugins/luna-factory-t3/tests/recovery.test.ts plugins/luna-factory-t3/tests/v3.test.ts
+node --test plugins/luna-factory-t3/tests/recovery.test.ts plugins/luna-factory-t3/tests/workflow.test.ts
 ```
 
 Read [Recovery.tla](spec/Recovery.tla) with /statechart, [its configuration](spec/Recovery.cfg) and [its view](spec/recovery.mjs). TLC 1.7.4 reached 50 distinct states. The model starts with a pinned writer result, one remaining review slot and two competing readers. A pending turn may stay unresolved forever. The counters saturate at two to detect a second effect, even from the same process.
@@ -54,8 +54,8 @@ Read [Recovery.tla](spec/Recovery.tla) with /statechart, [its configuration](spe
 | Safety property | Implementation under `plugins/luna-factory-t3` | Failure to reproduce |
 | --- | --- | --- |
 | OneReview | `tests/fixtures/restart.ts` reserves a unique turn before dispatch | Two readers spend the same slot |
-| CurrentPin | `workflows/v2/repository.ts#revalidateSubject` and `workflows/v2/candidate.ts#stageReview` | A replacement pin is consumed by a stale worker |
-| IndependentEvidence | `eval/replay.ts#inspectJournal` and the V3 `stage-review` step | A late pass supersedes a checkpointed failure |
-| OnePublication | `workflows/v2/candidate.ts#stageReview` creates both refs in one Git transaction | Replaying a lost acknowledgment replaces the committed review |
+| CurrentPin | `workflows/lib/repository.ts#revalidateSubject` and `workflows/lib/candidate.ts#stageReview` | A replacement pin is consumed by a stale worker |
+| IndependentEvidence | `eval/replay.ts#inspectJournal` and the T3 `stage-review` step | A late pass supersedes a checkpointed failure |
+| OnePublication | `workflows/lib/candidate.ts#stageReview` creates both refs in one Git transaction | Replaying a lost acknowledgment replaces the committed review |
 
 The model treats the conditional SQLite reservation and Git ref transaction as separate atomic operations. The disposable adapter owns the reservation. Real T3 owns native agent dispatch. The tests use process death, not disk or machine failure. They assume committed SQLite records and Git objects survive. Check the native journal separately with the [read-only inspector](../../docs/experiments.md). Never turn a diagnostic into a keep decision.

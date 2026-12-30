@@ -42,24 +42,6 @@
       ]
     },
     {
-      "name": "luna-factory",
-      "source": "./plugins/luna-factory",
-      "description": "Luna-first orchestration with a local Rust control plane, durable runs, and an MCP Apps workbench.",
-      "category": "development",
-      "tags": [
-        "codex",
-        "luna",
-        "multi-agent",
-        "orchestration",
-        "delegation",
-        "verification",
-        "developer-tools",
-        "mcp",
-        "mcp-apps",
-        "rust"
-      ]
-    },
-    {
       "name": "luna-factory-t3",
       "source": "./plugins/luna-factory-t3",
       "description": "Luna Factory's canonical orchestration policy on T3 Code's native durable workflows.",

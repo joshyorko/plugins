@@ -5,16 +5,16 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
-import { stageReview, type Review } from "../workflows/v2/candidate.ts";
-import { sha256 as digest } from "../workflows/v2/git.ts";
+import { stageReview, type Review } from "../workflows/lib/candidate.ts";
+import { sha256 as digest } from "../workflows/lib/git.ts";
 
 const runId = "1".repeat(32);
-const cli = fileURLToPath(new URL("../workflows/v2/review.ts", import.meta.url));
+const cli = fileURLToPath(new URL("../workflows/lib/review.ts", import.meta.url));
 const git = (repo: string, ...args: string[]) => execFileSync("git", [
   "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgSign=false", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", ...args,
 ], { cwd: repo, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trimEnd();
 
-async function fixture(format: "legacy" | "current") {
+async function fixture() {
   const repo = await realpath(await mkdtemp(join(tmpdir(), "luna-factory-review-cli-")));
   git(repo, "init", "-qb", "main", "--template=");
   await writeFile(join(repo, "notice.txt"), "original\n");
@@ -29,7 +29,7 @@ async function fixture(format: "legacy" | "current") {
   git(repo, "reset", "--hard", base);
   const review: Review = {
     project: repo, runId, sourceRef: "refs/heads/main", base,
-    ...(format === "legacy" ? { path: "notice.txt" } : { paths: ["notice.txt"], verification: digest("verification") }),
+    paths: ["notice.txt"], verification: digest("verification"),
     generation: 1, authority: digest("authority"), commit, tree,
     proofs: [digest("proof-1"), digest("proof-2")],
   };
@@ -52,17 +52,15 @@ function refs(repo: string) {
 
 function nativeRun(reviewId: string, record: Review, overrides: Record<string, unknown> = {}) {
   return JSON.stringify({ run: {
-    runId, status: "completed", workflow: "luna-factory", version: 2,
+    runId, status: "completed", workflow: "luna-factory-t3", version: 3,
     result: { result: "review", review: { id: reviewId, record } }, ...overrides,
   } });
 }
 
-for (const [format, version] of [["legacy", 2], ["current", 2], ["current", 3]] as const) {
-  test(`review CLI keeps V${version} ${format} completed native reviews and writes exact Git refs`, async t => {
-    const f = await fixture(format);
+test("review CLI keeps completed native reviews and writes exact Git refs", async t => {
+    const f = await fixture();
     t.after(async () => { await rm(f.repo, { recursive: true, force: true }); await rm(f.stubDir, { recursive: true, force: true }); });
-    await writeFile(f.response, nativeRun(f.staged.id, f.staged.record,
-      version === 3 ? { workflow: "luna-factory-v3", version } : {}));
+    await writeFile(f.response, nativeRun(f.staged.id, f.staged.record));
     const result = spawnSync(process.execPath, [cli, "keep", runId, f.staged.id], { cwd: f.repo, env: f.env, encoding: "utf8" });
     assert.equal(result.status, 0, result.stderr);
     assert.deepEqual(JSON.parse(result.stdout), {
@@ -75,18 +73,17 @@ for (const [format, version] of [["legacy", 2], ["current", 2], ["current", 3]] 
     assert.equal(replay.status, 0, replay.stderr);
     assert.equal(replay.stdout, result.stdout);
     assert.equal(git(f.repo, "status", "--porcelain=v1"), "");
-  });
-}
+});
 
 test("review CLI rejects incomplete and mismatched native reviews before Git writes", async t => {
-  const f = await fixture("current");
+  const f = await fixture();
   t.after(async () => { await rm(f.repo, { recursive: true, force: true }); await rm(f.stubDir, { recursive: true, force: true }); });
   const before = refs(f.repo);
   const head = git(f.repo, "rev-parse", "HEAD");
   const cases = [
     nativeRun(f.staged.id, f.staged.record, { status: "running" }),
-    nativeRun(f.staged.id, f.staged.record, { workflow: "luna-factory-v3" }),
-    nativeRun(f.staged.id, f.staged.record, { version: 3 }),
+    nativeRun(f.staged.id, f.staged.record, { workflow: "other" }),
+    nativeRun(f.staged.id, f.staged.record, { version: 99 }),
     nativeRun("2".repeat(40), f.staged.record),
     nativeRun(f.staged.id, { ...f.staged.record, generation: 2 }),
   ];

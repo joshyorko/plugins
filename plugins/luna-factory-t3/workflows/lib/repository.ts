@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { realpath } from "node:fs/promises";
 import { withScratch } from "./scratch.ts";
 import { pinCandidateProgress, type CandidateCheck } from "./candidate.ts";
 import {
@@ -104,6 +105,28 @@ async function rebuild(input: RepositoryInput, base: string, proposed: string, p
       "Receiver tree did not match the proposed tree.");
     const commit = await gitLine(project, ["commit-tree", tree, "-p", base, "-m", `Luna Factory candidate ${authority}`]);
     return { commit, tree, paths: edits.map(({ path }) => path).sort() };
+  });
+}
+
+// Writers own their files. Only the receiver needs write access to Git metadata.
+export async function preparedCommit(input: RepositoryInput, base: string, checkout: string, paths: readonly string[]) {
+  const common = (dir: string) => gitLine(dir, ["rev-parse", "--path-format=absolute", "--git-common-dir"]);
+  requireCondition(await realpath(checkout) === checkout && checkout !== input.project &&
+    await gitLine(checkout, ["rev-parse", "--show-toplevel"]) === checkout &&
+    await common(checkout) === await common(input.project) &&
+    await gitLine(checkout, ["rev-parse", "HEAD"]) === base, "Writer checkout or base changed.");
+  return withScratch("writer", async ({ path }) => {
+    const index = join(path, "index");
+    const git = (...args: string[]) => gitLine(checkout, args, { index });
+    await git("read-tree", base);
+    const names = (await git("ls-files", "-z", "--modified", "--deleted", "--others", "--exclude-standard"))
+      .split("\0").filter(Boolean);
+    requireCondition(names.length && names.every(name => paths.includes(name) && input.paths.includes(name)),
+      "Prepared writer changed an unauthorized path or made no change.");
+    await git("add", "--all", "--", ...new Set(names));
+    const tree = await git("write-tree");
+    requireCondition(await git("rev-parse", "HEAD") === base, "Writer checkout moved.");
+    return git("commit-tree", tree, "-p", base, "-m", "Luna Factory prepared change");
   });
 }
 

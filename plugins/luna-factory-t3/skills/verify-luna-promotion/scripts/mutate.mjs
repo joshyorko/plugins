@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { withScratch } from "../../../workflows/v2/scratch.ts";
+import { withScratch } from "../../../workflows/lib/scratch.ts";
 
 const plugin = resolve(import.meta.dirname, "../../..");
 const original = await readFile(join(plugin, "eval/promotion.ts"), "utf8");
@@ -14,8 +14,8 @@ const mutations = [
   ["SingleSuccessor", "await link(path, dest);", "await writeFile(dest, data);"],
 ];
 await withScratch("promotion", async ({ path: dir }) => {
-  for (const path of ["eval", "tests", "workflows/v2"]) await mkdir(join(dir, path), { recursive: true });
-  for (const path of ["workflows/v2/git.ts", "workflows/v2/scratch.ts", "tests/promotion.test.ts"]) {
+  for (const path of ["eval", "tests", "workflows/lib"]) await mkdir(join(dir, path), { recursive: true });
+  for (const path of ["workflows/lib/git.ts", "workflows/lib/scratch.ts", "tests/promotion.test.ts"]) {
     await copyFile(join(plugin, path), join(dir, path));
   }
   for (const [name, from, to] of [...mutations, ["Restored", "", ""]]) {

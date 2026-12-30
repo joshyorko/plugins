@@ -15,8 +15,7 @@ async function completedReview(runId: string, id: string) {
   const { run } = response;
   if (typeof run !== "object" || run === null || !("runId" in run && "status" in run && "workflow" in run &&
     "version" in run && "result" in run) || run.runId !== runId || run.status !== "completed" ||
-    !((run.workflow === "luna-factory" && run.version === 2) ||
-      (run.workflow === "luna-factory-v3" && run.version === 3))) {
+    run.workflow !== "luna-factory-t3" || run.version !== 3) {
     throw new Error("Keep requires the completed native Luna Factory review run.");
   }
   const { result } = run;
