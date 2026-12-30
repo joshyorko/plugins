@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
-import { charge, measurement, total, validatePlan } from "../workflows/lib/engine.ts";
+import { charge, measurement, repairDiagnostic, total, validatePlan } from "../workflows/lib/engine.ts";
 import { runApprovedChecks } from "../workflows/lib/checks.ts";
 import { isReview } from "../workflows/lib/candidate.ts";
 import { sha256 } from "../workflows/lib/git.ts";
@@ -260,6 +260,76 @@ test("a rejected direct change goes back to planning with its failure and the re
     assert.equal(result.result, allowance === 3 ? "exhausted" : "review");
     assert.equal(f.metadata.size, allowance === 3 ? 1 : 4);
     if (allowance === 4) assert.match(f.metadata.get("r2-plan").brief, /Rejected by test/);
+  }
+});
+
+test("the host verifies a prepared change against every direct criterion", async t => {
+  const f = await fixture(t);
+  Object.assign(f.strategy, { candidates: 1, directFirst: true, maxAgentSteps: 2 });
+  f.input.acceptance.push({ id: "A2", text: "Preserve unrelated files." });
+  f.hooks["r1-1-review"] = ({ workspace }) => ({ head: workspace.baseRef,
+    criteria: f.input.acceptance.map(({ id }) => ({ id, status: "pass", evidence: "Verified " + id })) });
+  const result = await f.run();
+  const writer = f.metadata.get("r1-1-batch-1");
+  assert.match(writer.brief, /"criteria":\["A1","A2"\]/);
+  assert.match(writer.brief, /Do not run the host checks/);
+  assert.equal(writer.runtimeMode, "auto");
+  assert.equal(result.result, "review");
+  assert.equal(f.journal.get("r1-1-check").value.status, "pass");
+  assert.equal(f.metadata.get("r1-1-review").workspace.baseRef, result.review.record.commit);
+});
+
+test("a rejected host check and oversized plan can recover once within the original budget", async t => {
+  for (const budget of [4, 5]) {
+    const f = await fixture(t);
+    Object.assign(f.strategy, { candidates: 1, directFirst: true, maxRounds: 3, maxAgentSteps: budget, repairChecks: ["test"] });
+    f.input.checks = [command("test", "if (" + read + " >= 10) { console.error('Missing required column'); process.exit(1) }")];
+    f.changes["r1-1-batch-1"] = "11";
+    f.changes["r3-1-batch-1"] = "8";
+    f.hooks["r2-plan"] = () => ({ diagnosis: "repair", approaches: [{ hypothesis: "restore column",
+      tasks: [{ id: "one", criterion: "A1", instruction: "x".repeat(1751), paths: ["value"], dependsOn: [] }] }] });
+    const result = await f.run();
+    assert.match(f.metadata.get("r2-plan").brief, /Missing required column/);
+    assert.match(f.record(2).problem, /1600/);
+    assert.equal(f.metadata.has("r2-1-batch-1"), false);
+    if (budget === 4) {
+      assert.equal(result.result, "blocked");
+      assert.equal(f.metadata.size, 2);
+    } else {
+      assert.equal(result.result, "review");
+      assert.match(f.metadata.get("r3-plan").brief, /1600/);
+      assert.match(f.metadata.get("r3-plan").brief, /Missing required column/);
+      assert.match(f.metadata.get("r3-1-batch-1").brief, /Missing required column/);
+      assert.equal(result.agentSteps, budget);
+      assert.equal(f.metadata.size, budget);
+      const count = f.calls.length;
+      assert.deepEqual(await f.run(), result);
+      assert.equal(f.calls.length, count);
+    }
+  }
+});
+
+test("repair diagnostics require opt-in, a matching digest and bounded safe text", async t => {
+  const f = await fixture(t);
+  Object.assign(f.strategy, { directFirst: true, candidates: 1, maxAgentSteps: 4 });
+  f.input.checks = [command("test", "if (" + read + " >= 10) {console.error('private diagnostic');process.exit(1)}")];
+  f.changes["r1-1-batch-1"] = "11";
+  assert.equal((await f.run()).result, "review");
+  assert.doesNotMatch(f.metadata.get("r2-plan").brief, /private diagnostic/);
+  assert.doesNotMatch(f.metadata.get("r2-1-batch-1").brief, /private diagnostic/);
+  const failed = f.journal.get("r1-1-check").value.checks[0];
+  assert.equal(repairDiagnostic({ ...failed, outputExcerpt: "substitution" }), undefined);
+  assert.equal(repairDiagnostic({ ...failed, stdoutSha256: sha256("mixed") }), undefined);
+  const outputExcerpt = "/private/fixture\npassword=example\nMissing declaration";
+  assert.equal(repairDiagnostic({ ...failed, outputExcerpt, stderrSha256: sha256(outputExcerpt) }), "Missing declaration");
+});
+
+test("retry authorization and repair checks are validated before agent calls", async t => {
+  for (const invalid of [{retryOf:"x"},{retryOf:"a".repeat(32)},{repairChecks:["missing"]},{repairChecks:["test","test"]}]) {
+    const f = await fixture(t);
+    Object.assign(f.strategy, invalid);
+    assert.equal((await f.run()).result, "blocked");
+    assert.equal(f.calls.length, 0);
   }
 });
 

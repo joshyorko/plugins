@@ -58,6 +58,8 @@ Choose the strategy for the task. The project supplies all workloads, criteria, 
 | `maxAgentSteps` | Nonnegative integer ceiling on logical agent steps. Reserve writers and reviewers before dispatch. Zero permits deterministic checks only. A provider retry inside one step requires separate accounting. |
 | `reviewPacket` | Opt in on non-sensitive work to include a complete UTF-8 Git patch in the independent review. A binary or oversized patch (over 16 KiB) blocks the packet. Reviewer permissions stay unchanged. |
 | `reviewChecks` | Select approved check IDs whose stdout the reviewer needs. Requires `reviewPacket`. Empty, truncated or digest-mismatched output and nonempty stderr block the review. Keep selected output under 1,500 characters and free of private data. |
+| `repairChecks` | Opt in by approved check ID to share a bounded non-sensitive failure diagnostic with the next planner and writer. Only complete digest-matched single-stream output qualifies. Keep secrets and private data out of these checks. |
+| `retryOf` | Name the exact failed owner for a new generation with a finite `maxAgentSteps`. See recovery below. |
 | `maxRounds` | Required positive integer ceiling. Each completed competition counts, including one with no winner. |
 | `maxNoImprovementRounds` | Positive consecutive stall limit, default 3. Repeated trees or failure digests can end a search earlier. Reusing a hypothesis on an unchanged incumbent blocks dispatch. |
 | `checkTimeoutMs` | Positive integer per approved command, including baseline and measurement. Default 120000, maximum 86400000. |
@@ -80,9 +82,13 @@ Each round records step names and requested models. Missing host telemetry stays
 
 ## Recovery
 
+For a paused run resolve the cause and resume that run. For a completed, unreviewed failure, keep the project, logical key, base, branch, acceptance criteria, paths, checks, predicates and measurement contract. Set `strategy.retryOf` to the failed owner's full run ID and increase its generation by exactly one. A rejected reservation never owned the objective. Clarify the objective and set an explicit new step budget. Submit this changed payload once with a stable start key unique to the successor. Reuse that key for transport retries. Never clear a reservation.
+
+The host verifies the predecessor's terminal records and sealed charges before atomically comparing the previous run ID and authority. A started review, stale snapshot, unresolved owner, missing evidence or changed gates prevent transfer. Previous charges and failed results remain in their original journals. Fresh writers start from the pinned source. Only the receiver runs the approved checks. A rejected plan with invalid size or criterion gets one correction in the next round if the remaining round, stall and step limits allow it.
+
 The workflow checks the exact registered root in the local T3 projection before reserving the objective. Register a missing project, then resume the paused run. The planner uses the supplied packet without shell commands. For authorized non-sensitive changes use `reviewPacket: true` to supply the full bounded diff to the independent reviewer. Select only approved evidence in `reviewChecks`. With packet sharing off, inspection can require a native approval.
 
-Inspect waiting approvals in the agent thread. A timeout cancels the pending request and pauses the workflow. It conveys no decision. After resolving the cause, resume the same run with `t3 workflow resume "$run_id"`. Completed steps are retained. A retry may incur provider cost. Never delete ownership records or rotate logical keys. Only a completed failure with exact matching authority and proof that the first planner never launched may yield ownership.
+Inspect waiting approvals in the agent thread. A timeout cancels the pending request and pauses the workflow. It conveys no decision. After resolving the cause, resume the same run with `t3 workflow resume "$run_id"`. Completed steps are retained. A retry may incur provider cost. Never delete ownership records or rotate logical keys. Same-generation recovery still requires identical authority and proof that the first planner never launched.
 
 ## Review and keep
 
