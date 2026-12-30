@@ -288,6 +288,8 @@ test("a rejected host check and oversized plan can recover once within the origi
     f.changes["r3-1-batch-1"] = "8";
     f.hooks["r2-plan"] = () => ({ diagnosis: "repair", approaches: [{ hypothesis: "restore column",
       tasks: [{ id: "one", criterion: "A1", instruction: "x".repeat(1751), paths: ["value"], dependsOn: [] }] }] });
+    f.hooks["r3-plan"] = () => ({ diagnosis: "correction", approaches: [{ hypothesis: "supply missing column",
+      tasks: [{ id: "one", criterion: "A1", paths: ["value"], dependsOn: [] }] }] });
     const result = await f.run();
     assert.match(f.metadata.get("r2-plan").brief, /Missing required column/);
     assert.match(f.record(2).problem, /1600/);
@@ -298,6 +300,10 @@ test("a rejected host check and oversized plan can recover once within the origi
     } else {
       assert.equal(result.result, "review");
       assert.match(f.metadata.get("r3-plan").brief, /1600/);
+      assert.match(f.metadata.get("r3-plan").brief, /Omit task instructions/);
+      const supplied = (s: string) => f.metadata.get(s).brief.split("Previous results: ")[1].split("\nMeasurement:")[0];
+      assert.equal(supplied("r3-plan"), supplied("r2-plan"));
+      assert.doesNotMatch(f.metadata.get("r3-1-batch-1").brief, /x{100}/);
       assert.match(f.metadata.get("r3-plan").brief, /Missing required column/);
       assert.match(f.metadata.get("r3-1-batch-1").brief, /Missing required column/);
       assert.equal(result.agentSteps, budget);
@@ -306,6 +312,21 @@ test("a rejected host check and oversized plan can recover once within the origi
       assert.deepEqual(await f.run(), result);
       assert.equal(f.calls.length, count);
     }
+  }
+});
+
+test("format recovery never accepts an extra instruction, a changed path or a missing criterion", async t => {
+  for (const change of [{ instruction: "x".repeat(2044) }, { paths: ["outside"] }, { criterion: "A9" }]) {
+    const f = await fixture(t);
+    Object.assign(f.strategy, { candidates: 1, maxRounds: 3, maxAgentSteps: 8 });
+    const task = { id: "edit", criterion: "A1", paths: ["value"], dependsOn: [] };
+    f.hooks["r1-plan"] = () => ({ diagnosis: "invalid", approaches: [{ hypothesis: "try", tasks: [
+      { ...task, instruction: "x".repeat(1971) }] }] });
+    f.hooks["r2-plan"] = () => ({ diagnosis: "correction", approaches: [{ hypothesis: "retry", tasks: [
+      { ...task, ...change }] }] });
+    assert.equal((await f.run()).result, "blocked");
+    assert.deepEqual([...f.metadata.keys()], ["r1-plan", "r2-plan"]);
+    assert.equal(f.record(2).selected, null);
   }
 });
 
@@ -322,6 +343,12 @@ test("repair diagnostics require opt-in, a matching digest and bounded safe text
   assert.equal(repairDiagnostic({ ...failed, stdoutSha256: sha256("mixed") }), undefined);
   const outputExcerpt = "/private/fixture\npassword=example\nMissing declaration";
   assert.equal(repairDiagnostic({ ...failed, outputExcerpt, stderrSha256: sha256(outputExcerpt) }), "Missing declaration");
+  const noisy = ["check failed", "panic: no account mapping", "token=hidden", "/private/data", ...Array(14).fill("call stack"), "exit 7"].join("\n");
+  const hint = repairDiagnostic({ ...failed, outputExcerpt: noisy, stderrSha256: sha256(noisy) })!;
+  assert.match(hint, /panic: no account mapping/);
+  assert.doesNotMatch(hint, /private|hidden/);
+  assert.match(hint, /exit 7/);
+  assert.ok(hint.length <= 600 && hint.split("\n").length <= 4);
 });
 
 test("retry authorization and repair checks are validated before agent calls", async t => {

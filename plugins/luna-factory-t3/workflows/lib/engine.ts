@@ -66,7 +66,12 @@ export function repairDiagnostic(item: ApprovedChecksResult["checks"][number]) {
   if (!["", "\n", "\r\n"].some(end => sha256(item.outputExcerpt + end) === digest)) return undefined;
   const lines = item.outputExcerpt.split(/\r?\n/).filter(line => line.trim() &&
     !/[\/\\@\x00-\x1f\x7f]|(?:token|secret|password|credential|authorization|bearer|api[-_ ]?key)|[\w-]{40,}/i.test(line));
-  return lines.slice(-4).join("\n").slice(0, 600) || undefined;
+  const headline = lines.find(line => /\b(?:panic(?:ked)?|fatal|error|exception|missing|invalid)\b/i.test(line)) ??
+    lines.find(line => /\b(?:failed|failure)\b/i.test(line));
+  const selected = [...new Set([headline ?? lines[0], ...lines.slice(-3)])].filter(Boolean);
+  if (!selected.length) return undefined;
+  const limit = Math.floor((601 - selected.length) / selected.length);
+  return selected.map(line => line.slice(0, limit)).join("\n");
 }
 
 export function measurement(result: ApprovedChecksResult): number {

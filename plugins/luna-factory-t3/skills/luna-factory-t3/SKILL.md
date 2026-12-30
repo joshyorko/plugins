@@ -33,6 +33,8 @@ For a requested graceful stop use `t3 workflow store set "luna-factory-t3/$run_i
 
 ## Recover without duplicating work
 
+Have the approved check emit a concise, non-sensitive failure headline. After an invalid plan, the single bounded correction asks for task assignments without free-form instructions. The same diagnostic goes to the planner and the next admitted writer.
+
 The receiver runs approved host checks. Writers leave complete scoped edits unstaged and return `prepared` even when only host verification is unavailable. Never treat an explicit `blocked` result as a handoff. To share safe failure output with the next planner and writer, list only explicitly approved non-sensitive check IDs in `strategy.repairChecks`. This is separate from review evidence.
 
 For a completed failed owner without review, use `strategy.retryOf` with that exact run ID. Preserve the logical key, project, base, branch, acceptance, write paths, checks, predicates and measurement contract. Increment the owner's generation once, clarify the objective, and set a finite `maxAgentSteps`. A subsequent reservation refusal does not change the owner. Use one stable start key for the new payload and repeat it only for ambiguous delivery. Preserve all earlier records.
