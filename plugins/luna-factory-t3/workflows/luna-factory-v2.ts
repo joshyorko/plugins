@@ -1099,7 +1099,25 @@ workflow("luna-factory-v3", {
     baseline = proof.value.bindingSha256;
     if (metric) {
       try { score = measurement(proof.value); } catch { return blocked("Invalid baseline measurement."); }
-      if (reached(metric, score)) return { result: "already-at-target", score, baseline };
+      if (reached(metric, score)) {
+        const checked = yield* runCheck("baseline-checks", value.base, checks);
+        if (checked.outcome !== "done" || checked.value.status !== "pass") {
+          return blocked("The target is met but the baseline checks did not pass.");
+        }
+        const binding = checked.value.bindingSha256;
+        const proof = yield* step.try("baseline-proof", { returns: Schema.String }, fromPromise(async () => {
+          const contract = { generation: String(value.generation), policy: { id: "luna-factory-v3", sha256: authority } };
+          const evidence = predicates.length ? await executeProofs(value.project, contract, value.base, predicates) : [];
+          if (evidence.some(item => item.status !== "pass")) throw Error("The baseline failed a mandatory predicate.");
+          if (await freezeSource(value.project, value.base, { requireBranch: true }) !== source.sourceRef) {
+            throw Error("The source branch changed during verification.");
+          }
+          return sha256(stableJson({ authority, baseline, binding, proofs: evidence.map(item => item.bindingSha256) }));
+        }));
+        return proof.outcome === "done"
+          ? { result: "already-at-target", score, baseline, verification: proof.value }
+          : blocked(proof.reason);
+      }
     } else if (proof.value.status !== "false" || proof.value.checks[0]?.exitCode !== regression!.exitCode) {
       return blocked("Regression did not reproduce on the pinned base.");
     }

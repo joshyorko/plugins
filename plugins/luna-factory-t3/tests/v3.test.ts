@@ -7,6 +7,7 @@ import { test, type TestContext } from "node:test";
 import { charge, measurement, total, validatePlan } from "../workflows/v3/engine.ts";
 import { runApprovedChecks } from "../workflows/v2/checks.ts";
 import { isReview } from "../workflows/v2/candidate.ts";
+import { sha256 } from "../workflows/v2/git.ts";
 
 const runId = "7".repeat(32);
 const prefix = "luna-factory/v3/" + runId;
@@ -270,10 +271,33 @@ test("scope violations, empty commits and unsupported bypasses fail before check
 test("baseline gates prevent all agent work on missing regression or already reached target", async t => {
   for (const mode of ["performance", "defect"]) {
     const f = await fixture(t);
+    if (mode === "performance") {
+      f.input.checks = [command("test", "process.exit(0)")];
+      Object.assign(f.input, { predicates: [{ id: "content", criterion: "A1",
+        kind: "git.file-sha256", path: "value", sha256: sha256("10\n") }] });
+    }
     Object.assign(f.strategy, mode === "performance" ? { mode, metric: { ...metric, target: 10 } }
       : { mode, regression: { check: "test", exitCode: 2 } });
-    assert.equal((await f.run()).result, mode === "performance" ? "already-at-target" : "blocked");
+    const receipt = await f.run();
+    assert.equal(receipt.result, mode === "performance" ? "already-at-target" : "blocked");
+    if (mode === "performance") assert.match(receipt.verification, /^[0-9a-f]{64}$/);
     assert.equal(f.metadata.size, 0);
+  }
+});
+
+test("a target value cannot waive a failing check or a conflicting file predicate", async t => {
+  for (const gate of ["check", "predicate", "unknown"]) {
+    const f = await fixture(t);
+    Object.assign(f.strategy, { mode: "performance", metric: { ...metric, target: 10 } });
+    if (gate === "predicate") {
+      f.input.checks = [command("test", "process.exit(0)")];
+      Object.assign(f.input, { predicates: [{ id: "content", criterion: "A1",
+        kind: "git.file-sha256", path: "value", sha256: sha256("9\n") }] });
+    }
+    if (gate === "unknown") f.input.checks = [{ id: "test", argv: ["/missing/command"] }];
+    assert.equal((await f.run()).result, "blocked", gate);
+    assert.equal(f.metadata.size, 0);
+    assert.ok(!f.calls.includes("stage-review"));
   }
 });
 
