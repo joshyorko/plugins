@@ -100,6 +100,60 @@ test("a deterministic failure skips later work, escalates and retains only an in
   assert.equal(f.record(1).decisions[0].status, "rejected");
 });
 
+test("a single scoped job defaults to direct work within two steps and pins the choice on replay", async t => {
+  const f = await fixture(t);
+  delete f.strategy.planner;
+  Object.assign(f.strategy, { candidates: 1, maxAgentSteps: 2 });
+  const result = await f.run();
+  assert.equal(result.result, "review");
+  assert.deepEqual([...f.metadata.keys()], ["r1-1-batch-1", "r1-1-review"]);
+  assert.equal(f.metadata.get("r1-1-review").workspace.baseRef, result.review.record.commit);
+  assert.deepEqual(await f.run(), result);
+  assert.equal(f.record(1).charges.length, 2);
+});
+
+test("a pre-upgrade freeze preserves the planned route and a conflicting route blocks dispatch", async t => {
+  for (const legacy of [true, false]) {
+    const f = await fixture(t);
+    delete f.strategy.planner;
+    f.strategy.candidates = 1;
+    f.store.set(prefix + "/stop-after-round", true);
+    assert.equal((await f.run()).result, "stopped");
+    f.store.delete(prefix + "/stop-after-round");
+    f.journal.delete("before-start");
+    const pin = f.journal.get("freeze").value;
+    assert.equal(pin.directFirst, true);
+    if (legacy) delete pin.directFirst;
+    else pin.directFirst = false;
+    assert.equal((await f.run()).result, legacy ? "review" : "blocked");
+    assert.deepEqual([...f.metadata.keys()], legacy ? ["r1-plan", "r1-1-batch-1", "r1-1-review"] : []);
+  }
+});
+
+test("automatic dispatch preserves planner selection, opt-out and tasks requiring partitioning", async t => {
+  for (const reason of ["planner", "opt-out", "paths", "criteria", "competition"]) {
+    const f = await fixture(t);
+    if (reason !== "planner") delete f.strategy.planner;
+    if (reason === "opt-out") f.strategy.directFirst = false;
+    if (reason === "paths") f.input.authorizedWritePaths.push("second");
+    if (reason === "criteria") f.input.acceptance.push({ id: "A2", text: "Preserve the other value." });
+    if (reason !== "competition") f.strategy.candidates = 1;
+    f.hooks["r1-plan"] = () => null;
+    assert.equal((await f.run()).result, "blocked", reason);
+    assert.deepEqual([...f.metadata.keys()], ["r1-plan"], reason);
+  }
+});
+
+test("invalid reviewer evidence selections consume no steps, even for a direct task", async t => {
+  for (const [reviewPacket, reviewChecks] of [[false, ["test"]], [true, ["test", "test"]], [true, ["absent"]]]) {
+    const f = await fixture(t);
+    Object.assign(f.strategy, { candidates: 1, directFirst: true, reviewPacket, reviewChecks });
+    assert.equal((await f.run()).result, "blocked");
+    assert.deepEqual(f.calls, []);
+    assert.equal(f.metadata.size, 0);
+  }
+});
+
 test("one direct task spends only a writer and independent review, even on replay", async t => {
   const f = await fixture(t);
   Object.assign(f.strategy, { directFirst: true, candidates: 1, maxAgentSteps: 2 });

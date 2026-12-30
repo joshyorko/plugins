@@ -53,7 +53,8 @@ test("installs the selected commit's V1, V2 and opt-in V3 with their canonical a
     const installedSkill = await readFile(join(skill, "SKILL.md"), "utf8");
     assert.match(installedSkill, /t3 workflow start luna-factory --key/);
     assert.match(installedSkill, /t3 workflow start luna-factory-v3 --key/);
-    for (const option of ["maxNoImprovementRounds", "stageBestOnExit", "checkTimeoutMs", "reviewTimeoutMinutes", "stop-after-round"]) {
+    for (const option of ["directFirst", "maxAgentSteps", "reviewPacket", "reviewChecks",
+      "maxNoImprovementRounds", "stageBestOnExit", "checkTimeoutMs", "reviewTimeoutMinutes", "stop-after-round"]) {
       assert.ok(installedSkill.includes(option), option);
     }
   } finally {

@@ -15,6 +15,10 @@ test("the three verified jobs still require exactly six direct dispatches includ
     const result = await exercise(kind, 151, true);
     assert.deepEqual(result.observed, ["r1-1-batch-1", "r1-1-review"]);
     assert.equal(result.outcome, "review");
+    const automatic = await exercise(kind, 151);
+    assert.deepEqual(automatic.observed, result.observed, kind);
+    assert.equal(automatic.contract, result.contract);
+    assert.equal(automatic.outcome, result.outcome);
   }
 });
 

@@ -1039,7 +1039,7 @@ workflow("luna-factory-v3", {
 }, Effect.fn(function* ({ input: value, strategy }, run) {
   const { candidates, maxRounds, mode, metric, regression, maxNoImprovementRounds = 3,
     checkTimeoutMs, reviewTimeoutMinutes = 20, stageBestOnExit = false,
-    directFirst = false, maxAgentSteps = Number.MAX_SAFE_INTEGER } = strategy;
+    directFirst, maxAgentSteps = Number.MAX_SAFE_INTEGER } = strategy;
   const blocked = (reason: string) => ({ result: "blocked", reason });
   if ((directFirst && candidates !== 1) || !Number.isSafeInteger(maxAgentSteps) || maxAgentSteps < 0) {
     return blocked("Direct work requires a single candidate. Agent step limits must be nonnegative integers.");
@@ -1080,12 +1080,20 @@ workflow("luna-factory-v3", {
   }
   const authority = sha256(stableJson({ version: 3, value, strategy }));
   const root = "luna-factory/v3/" + run.id;
-  const frozen = yield* step.try("freeze", { returns: frozenRepository }, fromPromise(() => freezeRepository({
-    project: value.project, base: value.base, paths: value.authorizedWritePaths, generation: value.generation, authority,
+  const singleTask = candidates === 1 && !strategy.planner && value.authorizedWritePaths.length === 1 &&
+    value.acceptance.length === 1;
+  // Old freezes omitted the route. Keep their original planner and step names on replay.
+  const returns = Schema.Struct({ ...frozenRepository.fields, directFirst: Schema.optional(Schema.Boolean) });
+  const frozen = yield* step.try("freeze", { returns }, fromPromise(async () => ({
+    ...await freezeRepository({
+      project: value.project, base: value.base, paths: value.authorizedWritePaths, generation: value.generation, authority,
+    }),
+    directFirst: directFirst ?? singleTask,
   })));
   if (frozen.outcome === "failed") return blocked(frozen.reason);
   const source = frozen.value;
-  if (source.authority !== authority || source.base !== value.base || source.project !== value.project ||
+  if ((source.directFirst !== undefined && source.directFirst !== (directFirst ?? singleTask)) ||
+      source.authority !== authority || source.base !== value.base || source.project !== value.project ||
       source.generation !== value.generation || stableJson(source.paths) !== stableJson(value.authorizedWritePaths)) {
     return blocked("Frozen authority changed.");
   }
@@ -1168,7 +1176,7 @@ workflow("luna-factory-v3", {
       termination = "stopped";
       break;
     }
-    const direct = directFirst && round === 1;
+    const direct = round === 1 && (source.directFirst ?? directFirst ?? false);
     if (remaining < 2 * candidates + (direct ? 0 : 1)) {
       exhaustedSteps = true;
       break;

@@ -42,7 +42,9 @@ payload=$(jq -n --arg project "$(pwd -P)" --arg base "$(git rev-parse HEAD)" --a
 t3 workflow start luna-factory-v3 --key "$key" --input "$payload" --json
 ```
 
-Use V2 candidate inputs without `batches` or `skipSemanticReview`. The planner diagnoses each round using prior evidence, partitions the authorized paths into one to eight ordered tasks per approach and names dependencies. One or two approaches can run concurrently in isolated worktrees. Each batch must produce a nonempty change. A receiver rebuilds each contribution against its exact parent. The engine serializes measurement, stops checks at the first failure and sends qualified trees to fresh reviewers. An unknown outcome blocks selection. Every criterion must pass on the exact commit. Feature and defect ties use plan order. No run automatically keeps or publishes a change.
+Use V2 candidate inputs without `batches` or `skipSemanticReview`. Before starting, identify how a read-only reviewer can verify each criterion. Use a review packet only when the complete change and selected check outputs are safe to share. The reviewer cannot run checks.
+
+The first round can go directly to a writer. When planning is needed, the planner uses prior evidence to partition the authorized paths into one to eight ordered tasks per approach and names dependencies. One or two approaches can run concurrently in isolated worktrees. Each batch must produce a nonempty change. A receiver rebuilds each contribution against its exact parent. The engine serializes measurement, stops checks at the first failure and sends qualified trees to fresh reviewers. An unknown outcome blocks selection. Every criterion must pass on the exact commit. Feature and defect ties use plan order. No run automatically keeps or publishes a change.
 
 Choose the strategy for the task. The project supplies all workloads, criteria, checks and measurement policy.
 
@@ -54,7 +56,7 @@ Choose the strategy for the task. The project supplies all workloads, criteria, 
 
 | Strategy option | Behavior |
 | --- | --- |
-| `directFirst` | With one candidate, `true` sends the complete authorized task to a writer without an initial planner. An unsuccessful attempt goes back to ordinary planning if the budget allows. Independent review still applies. |
+| `directFirst` | New runs default to direct dispatch for one candidate, one literal path and one criterion with no explicit planner. Set `false` to require planning or `true` to send one candidate's complete scope to one writer. Later rounds use planning. Replays preserve the original choice, including older runs that defaulted to planning. |
 | `maxAgentSteps` | Nonnegative integer ceiling on logical agent steps. Reserve writers and reviewers before dispatch. Zero permits deterministic checks only. A provider retry inside one step requires separate accounting. |
 | `reviewPacket` | Opt in on non-sensitive work to include a complete UTF-8 Git patch in the independent review. A binary or oversized patch (over 16 KiB) blocks the packet. Reviewer permissions stay unchanged. |
 | `reviewChecks` | Select approved check IDs whose stdout the reviewer needs. Requires `reviewPacket`. Empty, truncated or digest-mismatched output and nonempty stderr block the review. Keep selected output under 1,500 characters and free of private data. |

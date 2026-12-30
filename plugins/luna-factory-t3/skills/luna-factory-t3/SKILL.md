@@ -15,7 +15,14 @@ Use `luna-factory` (V2) for fixed reports and ordinary single-plan requests. Use
 
 ## Adaptive V3
 
-For `$luna-factory-t3 V3`, build `{input, strategy}` with the same candidate input as V2. Omit `batches` and `skipSemanticReview`. Each round plans its own tasks. Every staged commit needs deterministic checks and independent semantic review.
+For `$luna-factory-t3 V3`, build `{input, strategy}` with the same candidate input as V2. Omit `batches` and `skipSemanticReview`. Every staged commit needs deterministic checks and independent semantic review.
+
+Before starting a run or spending agent steps, decide how the reviewer can verify each criterion.
+
+1. Match each claim to a change the reviewer can inspect, a measured result or evidence from an approved check. Reviewers cannot rerun commands. If a passing check ID alone cannot establish the claim, arrange the required evidence first. Stop if the evidence cannot safely reach the reviewer.
+2. Use read-only inspection by default. For a self-contained review of non-sensitive work, opt in with `strategy.reviewPacket: true`. This requires a complete UTF-8 diff of at most 16 KiB. List only the distinct approved check IDs needed in `strategy.reviewChecks`. Each must print complete, nonempty, digest-matched stdout of at most 1,500 characters and no stderr. Keep private data and hidden tests out of the packet. Missing evidence leaves the claim unproved.
+3. Choose one candidate for one clear change. Set `strategy.directFirst: true` when the entire authorized scope can go to one writer. A new single-candidate run with one literal path, one criterion and no explicit planner defaults to direct dispatch. Use `directFirst: false` when the work needs investigation or partitioning. Explicit planner routes apply from round one unless direct work was requested. Two candidates and further rounds require planning.
+4. Respect the run's `strategy.maxAgentSteps` ceiling. A direct success needs a writer and a separate reviewer. Reserve the planner when needed and enough steps for every writer and reviewer. Zero permits deterministic work only.
 
 - Set `strategy.mode` to `feature`, `defect` or `performance`, a positive `maxRounds` and one or two `candidates`. Put cheap decisive checks first. The operator must approve each command, including the measurement.
 - For defects set `regression: {check, exitCode}` to an existing check ID and its expected failing exit on the pinned base. For performance set `metric: {check: {id, argv}, direction: "min" | "max", target, minimumGain}`. The metric must print one finite JSON number. Put every mandatory constraint in checks and criteria.
