@@ -18,6 +18,8 @@ Start V2 with `t3 workflow start luna-factory`. V3 has its own `luna-factory-v3`
 
 ## Adaptive V3
 
+To run the factory against itself, start with the [isolated evaluation guide](docs/experiments.md). It separates offline replay, a real native competition and metered release qualification.
+
 In a fresh conversation, ask the installed skill to run a specific task. This example assumes a trusted project with the listed files and check.
 
 > $luna-factory-t3 V3. Add stable sorting to the report exporter. Preserve existing output by default. I authorize edits to src/export.mjs and test/export.test.mjs and the command node --test test/export.test.mjs. Try two approaches per round for up to four rounds. Stop after two rounds without improvement. Require independent review and leave the result staged for my decision.
@@ -52,6 +54,10 @@ Choose the strategy for the task. The project supplies all workloads, criteria, 
 
 | Strategy option | Behavior |
 | --- | --- |
+| `directFirst` | With one candidate, `true` sends the complete authorized task to a writer without an initial planner. An unsuccessful attempt goes back to ordinary planning if the budget allows. Independent review still applies. |
+| `maxAgentSteps` | Nonnegative integer ceiling on logical agent steps. Reserve writers and reviewers before dispatch. Zero permits deterministic checks only. A provider retry inside one step requires separate accounting. |
+| `reviewPacket` | Opt in on non-sensitive work to include a complete UTF-8 Git patch in the independent review. A binary or oversized patch (over 16 KiB) blocks the packet. Reviewer permissions stay unchanged. |
+| `reviewChecks` | Select approved check IDs whose stdout the reviewer needs. Requires `reviewPacket`. Empty, truncated or digest-mismatched output and nonempty stderr block the review. Keep selected output under 1,500 characters and free of private data. |
 | `maxRounds` | Required positive integer ceiling. Each completed competition counts, including one with no winner. |
 | `maxNoImprovementRounds` | Positive consecutive stall limit, default 3. Repeated trees or failure digests can end a search earlier. Reusing a hypothesis on an unchanged incumbent blocks dispatch. |
 | `checkTimeoutMs` | Positive integer per approved command, including baseline and measurement. Default 120000, maximum 86400000. |
@@ -127,5 +133,7 @@ Score candidate commits independently against frozen task manifests and external
 node plugins/luna-factory-t3/eval/eval.ts score --manifest tasks.json --task fix-1 --candidate "$sha" --arm baseline --out baseline.jsonl
 node plugins/luna-factory-t3/eval/eval.ts compare --baseline baseline.jsonl --candidate candidate.jsonl
 ```
+
+Comparison requires matching tasks, base revisions and definition digests. Re-score old rows without a digest. The report is descriptive. The [release evaluator](docs/experiments.md) rechecks actual commits and takes costs from a separate observer.
 
 See [qualification and trust limits](docs/v2-work.md#trust-and-retention) for the scope of the native workflow.

@@ -17,9 +17,10 @@ type Attempt = { slot: string; runId: string; candidate: string | null; steps: s
 type Charge = { runId: string; slot: string; candidate: string | null; step: string; model: string; microUsd: number | null };
 type Event = { parent: string; model: string; attempts: Attempt[] };
 type Meter = { parent: string; pricing: Manifest["pricing"]; charges: Charge[] };
+type Observation = Result & { runId: string; candidate: string | null };
 type Receipt = {
-  parent: string; event: string; next: Subject; runs: string[]; failures: string[];
-  before: Result[]; after: Result[]; model: string; verdict: ReturnType<typeof decide>; pricing: Manifest["pricing"];
+  parent: string; event: string; next: Subject; failures: string[];
+  before: Observation[]; after: Observation[]; model: string; verdict: ReturnType<typeof decide>; pricing: Manifest["pricing"];
 };
 
 const digest = (value: unknown) => sha256(stableJson(value));
@@ -104,9 +105,9 @@ async function current(directory: string) {
         !Number.isSafeInteger(spentMicroUsd + arm.microUsd) ? null : spentMicroUsd + arm.microUsd;
     }
     history.set(record.event, record);
-    for (const run of record.runs) {
-      requireCondition(!runs.has(run), "Run charged more than once in history.");
-      runs.add(run);
+    for (const { runId } of [...record.before, ...record.after]) {
+      requireCondition(!runs.has(runId), "Run charged more than once in history.");
+      runs.add(runId);
     }
     for (const id of record.failures) failures.add(id);
     parent = sha256(data);
@@ -186,23 +187,23 @@ export async function compete(directory: string, event: Event, meter: Meter) {
       charges.delete(id);
       microUsd = microUsd === null || measured.microUsd === null ? null : microUsd + measured.microUsd;
     }
-    return { job, candidate: a.candidate, microUsd };
+    return { job, candidate: a.candidate, runId: a.runId, microUsd };
   });
   requireCondition(charges.size === 0, "Unassigned charges cannot be dropped.");
   const scratch = await mkdtemp(join(tmpdir(), "luna-grade-"));
   try {
     await writeFile(join(scratch, "tasks.json"), stableJson(manifest), { mode: 0o600 });
-    const before: Result[] = [], after: Result[] = [];
-    for (const { job, candidate, microUsd } of scheduled) {
+    const before: Observation[] = [], after: Observation[] = [];
+    for (const { job, runId, candidate, microUsd } of scheduled) {
       const task = manifest.tasks.find(t => t.id === job.task)!;
       const result = await grade(task, candidate, job.model, scratch);
       (job.model === subject.model ? before : after).push({
-        id: job.trial + "/" + job.task, contract: digest(task), microUsd, ...result,
+        id: job.trial + "/" + job.task, contract: digest(task), runId, candidate, microUsd, ...result,
       });
     }
     const verdict = decide(before, after, manifest.minimumBps);
     const next = successor(subject, event.model, verdict);
-    const record = { parent, event: key, runs: event.attempts.map(a => a.runId), next, verdict,
+    const record = { parent, event: key, next, verdict,
       model: event.model, pricing: manifest.pricing, before, after,
       failures: after.filter(r => !r.verified).map(r => r.id.split("/")[1]) };
     requireCondition(await fingerprint(manifest) === subject.suite, "Holdout changed while scoring.");
