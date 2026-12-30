@@ -46,12 +46,31 @@ node "$lab/eval.ts" usage --rounds "$work/rounds.json"
 
 The verifier checks the staged and source refs before and after five alternating paired trials. It reads both programs from Git and supplies the same external fixtures to each arm. It checks an exact verified subject, replay, deletion, retry, stale review, veto, lost writer, mixed ownership, explicit planner choices, a satisfied baseline, conflicting checks, cancellation and an empty budget. Controls earn no credit. A complete gain needs fewer dispatches in every pair and no changed outcome. This is an engineering proxy. Missing usage stays unknown.
 
-For a local T3 journal with the V3 projection tables, use Python 3 to bind agent steps to their provider turns. The read-only command exports counts without prompts or command text. A missing, partial, retried or ambiguous provider turn retains an unknown token total. Provider tokens are input plus output. Cached input is already included. Dollar cost remains unknown.
+For a local T3 journal with the V3 projection tables, use the same Node and Git versions as the original proof. The read-only replay command checks the recorded authority, source, Git proofs and check bindings. It never dispatches native work. The usage export binds agent steps to provider turns without prompts or command text. A missing, partial, retried or ambiguous turn retains an unknown token total. Provider tokens are input plus output. Cached input is already included. Dollar cost remains unknown.
 
 ```sh
-python3 "$lab/telemetry.py" "$HOME/.t3/userdata/statev2.sqlite" "$run" --usage > "$work/usage.json"
+node "$lab/replay.ts" "$HOME/.t3/userdata/statev2.sqlite" "$run"
+node "$lab/replay.ts" "$HOME/.t3/userdata/statev2.sqlite" "$run" --usage > "$work/usage.json"
 node "$lab/eval.ts" usage --rounds "$work/rounds.json" --telemetry "$work/usage.json"
 ```
+
+## Rehearse a crash without spending inference
+
+```sh
+node --test plugins/luna-factory-t3/tests/recovery.test.ts plugins/luna-factory-t3/tests/v3.test.ts
+```
+
+The fixture starts a separate Node process for each boot. It kills only those processes. SQLite stands in for the T3 journal and store. The Git transactions and check subprocesses are real. The fixture counts requests independently and reads the Git reflog after recovery.
+
+| Observation | Safe action |
+| --- | --- |
+| No reviewer was admitted | Revalidate the subject, authority and evidence. Reserve the missing review only if it fits. |
+| The original turn is unresolved | Stay idle. An unrelated change does not justify another call. |
+| Failure is durable | Complete a missing checkpoint and preserve the block. |
+| The selected subject or evidence changed | Refuse publication. A late response cannot override the recorded decision. |
+| The Git transaction completed before acknowledgment | Verify the exact record and candidate refs. Do not create a second review. |
+
+The read-only inspector reports an inconsistency separately from a historical verdict. It never resumes or rewrites the run. A native terminal block remains terminal. The model covers safety under process loss with surviving durable state, not storage corruption or guaranteed progress after losing the only copy of a result.
 
 ## Qualify a model or policy release
 
