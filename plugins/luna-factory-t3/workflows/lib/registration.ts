@@ -1,6 +1,9 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { runIdPattern, stableJson } from "./git.ts";
+import type { DatabaseSync } from "node:sqlite";
+import { gitLine, runIdPattern, sha256, stableJson } from "./git.ts";
+import { matchesChecks } from "./checks.ts";
+import { checkFailure } from "./engine.ts";
 
 type Source = { project: string; authority: string; base: string; sourceRef: string; generation: number; paths: readonly string[] };
 
@@ -22,6 +25,84 @@ export async function writerCheckout(project: string, run: string, name: string,
   }
 }
 
+export type Owner = { runId: string; authority: string };
+
+// The snapshot can go stale before T3 commits the update. Compare both owner fields again.
+export function claim(prior: Owner | undefined, next: Owner, replace: Owner | null, retryOf?: string) {
+  if (!prior) return retryOf ? undefined : next;
+  if (!replace || prior.runId !== replace.runId || prior.authority !== replace.authority) return prior;
+  return (retryOf ? retryOf === prior.runId : prior.authority === next.authority) ? next : prior;
+}
+
+function contract({ input, strategy }: any) {
+  const { objective, route, generation, ...gates } = input;
+  return stableJson({ gates, mode: strategy.mode, metric: strategy.metric, regression: strategy.regression });
+}
+
+async function failedGeneration(db: DatabaseSync, source: Source, key: string, owner: Owner, next: any) {
+  const id = owner.runId;
+  const prior = db.prepare(`SELECT input_json, result_json FROM workflow_runs WHERE run_id=? AND workflow='luna-factory-t3'
+    AND version=3 AND status='completed' AND ended_at IS NOT NULL AND pauses=0`).get(id);
+  if (!prior || next.strategy.retryOf !== id || !Number.isSafeInteger(next.strategy.maxAgentSteps)) return null;
+  const result = JSON.parse(String(prior.result_json));
+  if (!["blocked", "exhausted", "plateau"].includes(result?.result) || result.review != null) return null;
+  const old = JSON.parse(String(prior.input_json));
+  const digest = (p: any) => sha256(stableJson({ version: 3, value: p.input, strategy: p.strategy }));
+  if (digest(old) !== owner.authority || digest(next) !== source.authority ||
+      key !== "luna-factory/candidate/" + sha256(stableJson([source.project, old.input.logicalKey])) ||
+      old.input.generation + 1 !== source.generation || source.generation !== next.input.generation ||
+      contract(old) !== contract(next)) return null;
+
+  const steps = db.prepare("SELECT name,kind,status,attempts,thread_id,turn_id,result_json FROM workflow_steps WHERE run_id=?").all(id);
+  if (steps.some(s => s.status !== "completed" || s.attempts !== 1 || s.name === "stage-review" || s.result_json == null)) return null;
+  const saved = new Map(steps.map(s => [s.name, JSON.parse(String(s.result_json))]));
+  const freeze = saved.get("freeze");
+  const { project, base, sourceRef, paths } = source;
+  if (saved.get("reserve") !== true || freeze?.outcome !== "done" ||
+      freeze.value?.authority !== owner.authority || freeze.value?.generation !== old.input.generation ||
+      freeze.value?.base !== base || freeze.value?.sourceRef !== sourceRef || freeze.value?.project !== project ||
+      stableJson(freeze.value.paths) !== stableJson(paths)) return null;
+
+  // Each attempted agent must already be accounted for. Never inherit a review or a winning arm.
+  const agents = steps.filter(s => s.kind === "agent");
+  if (!agents.length || agents.some(s => !s.thread_id || !s.turn_id ||
+      !/^r[1-9]\d*-(?:plan|[12]-batch-[1-8])$/.test(String(s.name)))) return null;
+  const pending = new Set(agents.map(s => s.name));
+  const prefix = "luna-factory-t3/" + id + "/rounds/";
+  const rows = db.prepare("SELECT key,value_json FROM workflow_store WHERE key LIKE ?").all(prefix + "%");
+  if (!rows.length || steps.filter(s => /^r\d+-checkpoint$/.test(String(s.name))).length !== rows.length) return null;
+  for (const row of rows) {
+    const round = JSON.parse(JSON.parse(String(row.value_json)));
+    if (!Number.isSafeInteger(round.round) || round.round < 1 || round.round > rows.length ||
+        row.key !== prefix + round.round || round.runId !== id || round.authority !== owner.authority ||
+        round.previous !== base || round.incumbent !== base ||
+        round.selected !== null || !Array.isArray(round.decisions) ||
+        round.decisions.some((d: any) => !["blocked","rejected"].includes(d.status) || d.verification) ||
+        saved.get("r" + round.round + "-checkpoint") !== false || !Array.isArray(round.charges) ||
+        !round.charges.length || round.charges.some((c: any) =>
+          !String(c.step).startsWith("r" + round.round + "-") || !pending.delete(c.step))) return null;
+    const name = "r" + round.round;
+    if (!round.decisions.length && (!round.problem || round.charges.length !== 1 ||
+        round.charges[0].step !== name + "-plan")) return null;
+    for (const [index, decision] of round.decisions.entries()) {
+      const arm = name + "-" + (index + 1);
+      if (decision.status === "blocked") {
+        if (!round.charges.some((c: any) => c.step.startsWith(arm + "-batch-") &&
+            saved.get(c.step)?.status === "blocked")) return null;
+      } else {
+        const proof = saved.get(arm + "-check");
+        if (proof?.outcome !== "done" || proof.value?.status !== "false" ||
+            !matchesChecks(decision.commit, old.input.checks, proof.value) ||
+            decision.failure !== checkFailure(proof.value)) return null;
+      }
+    }
+  }
+  if (pending.size || await gitLine(project, ["for-each-ref", "--format=%(refname)",
+    ...["reviews", "candidates", "kept", "discarded"].map(k => "refs/luna-factory/" + k + "/" + id),
+    "refs/heads/luna-factory/" + id])) return null;
+  return owner;
+}
+
 // T3's workflow API has no project list. Inspect the local projection read-only.
 // Only the workflow store's atomic update can actually transfer the reservation.
 export async function registration(run: string, source: Source, key: string,
@@ -30,7 +111,8 @@ export async function registration(run: string, source: Source, key: string,
   const db = new DatabaseSync(database, { readOnly: true });
   try {
     db.exec("PRAGMA query_only=ON; BEGIN");
-    if (!db.prepare("SELECT 1 FROM workflow_runs WHERE run_id=? AND workflow='luna-factory-t3' AND version=3").get(run)) {
+    const current = db.prepare("SELECT input_json FROM workflow_runs WHERE run_id=? AND workflow='luna-factory-t3' AND version=3").get(run);
+    if (!current) {
       throw Error("Cannot identify this T3 host. Check T3CODE_HOME and resume the same run.");
     }
     if (!db.prepare("SELECT 1 FROM projection_projects WHERE workspace_root=? AND deleted_at IS NULL AND archived_at IS NULL").get(source.project)) {
@@ -40,7 +122,10 @@ export async function registration(run: string, source: Source, key: string,
     if (!row) return null;
     const owner = JSON.parse(String(row.value_json));
     const id = owner?.runId;
-    if (!runIdPattern.test(id) || id === run || owner.authority !== source.authority) return null;
+    if (!runIdPattern.test(id) || id === run) return null;
+    const next = JSON.parse(String(current.input_json));
+    if (next.strategy?.retryOf) return await failedGeneration(db, source, key, owner, next);
+    if (owner.authority !== source.authority) return null;
     const previous = db.prepare("SELECT result_json FROM workflow_runs WHERE run_id=? AND workflow IN ('luna-factory-v3','luna-factory-t3') AND version=3 AND status='completed' AND ended_at IS NOT NULL AND pauses=0").get(id);
     if (!previous || stableJson(JSON.parse(String(previous.result_json))) !==
       stableJson({ result: "blocked", reason: "Planner unavailable." })) return null;
@@ -55,7 +140,7 @@ export async function registration(run: string, source: Source, key: string,
     if (steps.length !== 6 || recorded.get("reserve") !== true || recorded.get("before-start") !== false ||
         recorded.get("r1-admit") !== false || recorded.get("r1-checkpoint") !== false || freeze?.outcome !== "done") return null;
     const { project, base, authority, generation, paths, sourceRef } = source;
-    return stableJson(freeze.value) === stableJson({ project, base, authority, generation, paths, sourceRef }) ? id : null;
+    return stableJson(freeze.value) === stableJson({ project, base, authority, generation, paths, sourceRef }) ? owner : null;
   } finally {
     db.close();
   }
