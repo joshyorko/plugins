@@ -1603,18 +1603,17 @@ impl Factory {
             matches!(crate::workspaces::target_state(&target)?, Target::Missing),
             "workspace_path_conflict"
         );
-        let staging = crate::workspaces::StagingGuard::new(crate::workspaces::staging_path(
-            workspaces, "create",
-        ));
+        let mut staging = workspaces.local_staging()?;
         workspaces.check_root()?;
-        crate::workspaces::init_local(staging.path()).await?;
-        let (device, inode) = crate::workspaces::directory_identity(staging.path())?;
+        crate::workspaces::init_local(&staging).await?;
+        let staging_path = staging.path();
+        let (device, inode) = crate::workspaces::directory_identity(&staging_path)?;
         record.device = Some(device);
         record.inode = Some(inode);
-        crate::workspaces::verify_recorded_repository(staging.path(), &record, None)?;
+        crate::workspaces::verify_recorded_repository(&staging_path, &record, None)?;
         self.save_pending_workspace(&record).await?;
         workspaces.check_root()?;
-        crate::workspaces::publish(staging.path(), &target)?;
+        staging.publish(&record.directory)?;
         let record = self.register_workspace(workspaces, record).await?;
         Ok(record.create_result("created"))
     }

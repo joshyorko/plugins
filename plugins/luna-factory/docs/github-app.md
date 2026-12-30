@@ -470,7 +470,10 @@ or a brand new local one) and plan in it, without a separate approval step.
 - Connecting a repository is supported only on Linux. Luna opens and verifies the workspace root once, creates staging through that directory descriptor, runs Git after `fchdir` into the pinned staging descriptor, and publishes with a no-replace rename relative to the pinned root. Replacing the configured root path during token minting cannot redirect clone writes.
 - Every file is hard-capped at `max_clone_bytes`; the total is checked every 100 ms and the clone is stopped when it exceeds the limit, so the total can overshoot by what git writes in one interval. A kernel `RLIMIT_FSIZE` failure is reported as `clone_too_large`.
 - `create_factory_local_repository {name, idempotency_key}` runs `git init` on `main` with
-  one empty commit at `<root>/<name>`. No GitHub call.
+  one empty commit at `<root>/<name>`. No GitHub call. On Linux, local creation and
+  connection both use private staging under a pinned workspace root. Git works in
+  the original directory even if it moves. Publication checks the staging identity
+  and refuses existing destinations. Cleanup leaves replacement directories alone.
 - Either way the repository becomes an approved alias (the repository name, or
   `owner-repo` when that is taken) with `max_finish: local_candidate` and provenance
   `github_app_installation` or `local_create`, recorded in the ledger's

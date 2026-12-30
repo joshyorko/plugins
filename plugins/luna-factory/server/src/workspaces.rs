@@ -109,10 +109,32 @@ impl Workspaces {
         );
         Ok(())
     }
-    /// Open the configured root once and pin all connect-clone filesystem work
+    /// Open the configured root once and pin repository staging
     /// to its captured identity, even if the path is replaced during an await.
     pub fn open_pinned_root(&self) -> Result<PinnedWorkspaceRoot> {
         PinnedWorkspaceRoot::open(self)
+    }
+    pub fn local_staging(&self) -> Result<PinnedStaging> {
+        #[cfg(target_os = "linux")]
+        {
+            self.open_pinned_root()?.staging("create")
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            self.check_root()?;
+            let path = self
+                .root
+                .join(format!(".luna-create-{}", uuid::Uuid::new_v4().simple()));
+            let mut builder = std::fs::DirBuilder::new();
+            #[cfg(unix)]
+            std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+            builder.create(&path).context("workspace_staging_invalid")?;
+            let owner = std::fs::symlink_metadata(&path).context("workspace_staging_invalid")?;
+            Ok(PinnedStaging {
+                path,
+                owner: Some(owner),
+            })
+        }
     }
     pub fn max_clone_bytes(&self) -> u64 {
         self.max_clone_bytes.unwrap_or(DEFAULT_MAX_CLONE_BYTES)
@@ -201,12 +223,8 @@ impl PinnedWorkspaceRoot {
                     libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
                 )
             };
-            if raw < 0 {
-                let _ = unsafe {
-                    libc::unlinkat(self.fd.as_raw_fd(), c_name.as_ptr(), libc::AT_REMOVEDIR)
-                };
-                anyhow::bail!("workspace_staging_invalid");
-            }
+            // If opening failed, the name may already refer to someone else's directory.
+            ensure!(raw >= 0, "workspace_staging_invalid");
             // SAFETY: `openat` returned a new descriptor which this value owns.
             let directory = unsafe { std::os::fd::OwnedFd::from_raw_fd(raw) };
             let mut metadata = std::mem::MaybeUninit::<libc::stat>::uninit();
@@ -240,6 +258,10 @@ impl PinnedWorkspaceRoot {
 
 /// Private staging area whose parent and contents stay reachable through fds.
 pub struct PinnedStaging {
+    #[cfg(not(target_os = "linux"))]
+    path: PathBuf,
+    #[cfg(not(target_os = "linux"))]
+    owner: Option<std::fs::Metadata>,
     #[cfg(target_os = "linux")]
     root: std::os::fd::OwnedFd,
     #[cfg(target_os = "linux")]
@@ -262,7 +284,7 @@ impl PinnedStaging {
         }
         #[cfg(not(target_os = "linux"))]
         {
-            PathBuf::new()
+            self.path.clone()
         }
     }
 
@@ -315,10 +337,23 @@ impl PinnedStaging {
     /// Atomically publish without replacing an existing target, relative to
     /// the pinned root descriptor.
     pub fn publish(&mut self, final_name: &str) -> Result<()> {
+        ensure!(
+            !final_name.is_empty()
+                && !final_name.starts_with('.')
+                && !final_name.contains(['/', '\\']),
+            "invalid_workspace_directory"
+        );
         #[cfg(target_os = "linux")]
         {
             use std::os::fd::AsRawFd;
-            let from = c_name(self.name.as_deref().context("workspace_staging_invalid")?)?;
+            let name = self.name.as_deref().context("workspace_staging_invalid")?;
+            let entry =
+                PathBuf::from(format!("/proc/self/fd/{}", self.root.as_raw_fd())).join(name);
+            ensure!(
+                directory_identity(&entry)? == (self.device, self.inode),
+                "workspace_staging_invalid"
+            );
+            let from = c_name(name)?;
             let to = c_name(final_name)?;
             // Linux renameat2 provides an atomic no-replace publication.
             // SAFETY: both directory descriptors are held open and names are NUL-free.
@@ -342,9 +377,32 @@ impl PinnedStaging {
         }
         #[cfg(not(target_os = "linux"))]
         {
-            let _ = final_name;
-            anyhow::bail!("workspace_fd_operations_require_linux")
+            let target = self.path.with_file_name(final_name);
+            ensure!(
+                self.owns_path() && matches!(target_state(&target)?, Target::Missing),
+                "workspace_path_conflict"
+            );
+            std::fs::rename(&self.path, target).context("workspace_path_conflict")?;
+            self.owner = None;
+            Ok(())
         }
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    fn owns_path(&self) -> bool {
+        let (Some(owner), Ok(current)) = (&self.owner, std::fs::symlink_metadata(&self.path))
+        else {
+            return false;
+        };
+        current.is_dir()
+            && if cfg!(unix) {
+                metadata_device(owner) == metadata_device(&current)
+                    && metadata_inode(owner) == metadata_inode(&current)
+            } else {
+                owner
+                    .created()
+                    .is_ok_and(|date| current.created().ok() == Some(date))
+            }
     }
 
     /// Keep total-size sampling anchored to this staging directory descriptor.
@@ -361,6 +419,15 @@ impl PinnedStaging {
         {
             let _ = maximum;
             None
+        }
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+impl Drop for PinnedStaging {
+    fn drop(&mut self) {
+        if self.owns_path() {
+            let _ = std::fs::remove_dir_all(&self.path);
         }
     }
 }
@@ -386,6 +453,7 @@ impl Drop for PinnedStaging {
 #[cfg(target_os = "linux")]
 fn c_name(name: &str) -> Result<std::ffi::CString> {
     use std::os::unix::ffi::OsStrExt;
+    ensure!(!name.contains('/'), "workspace_staging_invalid");
     std::ffi::CString::new(std::ffi::OsStr::new(name).as_bytes())
         .context("workspace_staging_invalid")
 }
@@ -798,17 +866,19 @@ async fn run_local_git(mut command: std::process::Command) -> Result<()> {
     Ok(())
 }
 /// `git init` on `main` plus one empty initial commit. No remote, no GitHub call.
-pub async fn init_local(target: &Path) -> Result<()> {
+pub async fn init_local(staging: &PinnedStaging) -> Result<()> {
+    // Enter the pinned directory before exec closes its descriptor.
+    let target = staging.path();
     let mut init = git_command();
-    init.args(["init", "--quiet", "--template="]).arg(target);
+    init.current_dir(&target)
+        .args(["init", "--quiet", "--template="]);
     run_local_git(init).await?;
     let mut head = git_command();
-    head.arg("-C")
-        .arg(target)
+    head.current_dir(&target)
         .args(["symbolic-ref", "HEAD", "refs/heads/main"]);
     run_local_git(head).await?;
     let mut commit = git_command();
-    commit.arg("-C").arg(target).args([
+    commit.current_dir(&target).args([
         "-c",
         "user.name=Luna Factory",
         "-c",
@@ -839,35 +909,6 @@ pub fn target_state(path: &Path) -> Result<Target> {
         Err(_) => anyhow::bail!("workspace_root_unavailable"),
     }
 }
-/// A private staging directory inside the root, renamed into place on success.
-pub fn staging_path(workspaces: &Workspaces, kind: &str) -> PathBuf {
-    workspaces
-        .root
-        .join(format!(".luna-{kind}-{}", uuid::Uuid::new_v4().simple()))
-}
-/// Move a finished staging directory to its target, refusing to replace anything.
-pub fn publish(staging: &Path, target: &Path) -> Result<()> {
-    let parent = target.parent().context("workspace_root_changed")?;
-    ensure!(
-        parent == staging.parent().context("workspace_staging_invalid")?,
-        "workspace_staging_invalid"
-    );
-    let stage = std::fs::symlink_metadata(staging).context("workspace_staging_invalid")?;
-    ensure!(
-        stage.is_dir() && !stage.file_type().is_symlink(),
-        "workspace_staging_invalid"
-    );
-    if !matches!(target_state(target)?, Target::Missing) {
-        let _ = std::fs::remove_dir_all(staging);
-        anyhow::bail!("workspace_path_conflict");
-    }
-    if std::fs::rename(staging, target).is_err() {
-        let _ = std::fs::remove_dir_all(staging);
-        anyhow::bail!("workspace_path_conflict");
-    }
-    Ok(())
-}
-
 /// Captures the staging inode so a retry can recover an atomic rename that
 /// completed immediately before process termination.
 pub fn directory_identity(path: &Path) -> Result<(u64, u64)> {
@@ -987,28 +1028,11 @@ fn validate_workspace_git_config(config: &str, expected_origin: Option<&str>) ->
     Ok(())
 }
 
-/// Removes the private staging directory on errors, panics, and cancellation.
-pub struct StagingGuard(PathBuf);
-impl StagingGuard {
-    pub fn new(path: PathBuf) -> Self {
-        Self(path)
-    }
-    pub fn path(&self) -> &Path {
-        &self.0
-    }
-}
-impl Drop for StagingGuard {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[cfg(target_os = "linux")]
-    fn pinned_test_root(root: &Path) -> PinnedWorkspaceRoot {
+    fn test_workspaces(root: &Path) -> Workspaces {
         let workspaces = Workspaces {
             root: root.to_path_buf(),
             connect_github: true,
@@ -1019,7 +1043,12 @@ mod tests {
         workspaces
             .validate(&root.parent().unwrap().join("state.sqlite"))
             .unwrap();
-        workspaces.open_pinned_root().unwrap()
+        workspaces
+    }
+
+    #[cfg(target_os = "linux")]
+    fn pinned_test_root(root: &Path) -> PinnedWorkspaceRoot {
+        test_workspaces(root).open_pinned_root().unwrap()
     }
 
     #[test]
@@ -1079,11 +1108,76 @@ mod tests {
     #[test]
     fn staging_guard_removes_unpublished_data_on_drop() {
         let temp = tempfile::tempdir().unwrap();
-        let stage = temp.path().join(".luna-connect-test");
+        let root = temp.path().join("root");
+        std::fs::create_dir(&root).unwrap();
+        let staging = test_workspaces(&root).local_staging().unwrap();
+        std::fs::write(staging.path().join("partial"), "partial clone").unwrap();
+        drop(staging);
+        assert_eq!(root.read_dir().unwrap().count(), 0);
+    }
+
+    #[test]
+    fn local_cleanup_preserves_a_replacement_directory() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("root");
+        std::fs::create_dir(&root).unwrap();
+        let mut guard = test_workspaces(&root).local_staging().unwrap();
+        let stage = root.read_dir().unwrap().next().unwrap().unwrap().path();
+        std::fs::rename(&stage, temp.path().join("moved")).unwrap();
         std::fs::create_dir(&stage).unwrap();
-        std::fs::write(stage.join("partial"), "partial clone").unwrap();
-        drop(StagingGuard::new(stage.clone()));
-        assert!(!stage.exists());
+        std::fs::write(stage.join("operator-data"), "keep").unwrap();
+        assert!(guard.publish("published").is_err());
+        drop(guard);
+        assert!(!root.join("published").exists());
+        assert_eq!(std::fs::read(stage.join("operator-data")).unwrap(), b"keep");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn local_git_initializes_only_the_pinned_leaf() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("root");
+        std::fs::create_dir(&root).unwrap();
+        let staging = test_workspaces(&root).local_staging().unwrap();
+        let stage = root.join(staging.name.as_deref().unwrap());
+        let moved = root.join("moved");
+        std::fs::rename(&stage, &moved).unwrap();
+        std::fs::create_dir(&stage).unwrap();
+        init_local(&staging).await.unwrap();
+        assert!(moved.join(".git/HEAD").is_file());
+        assert_eq!(stage.read_dir().unwrap().count(), 0);
+    }
+
+    #[test]
+    fn local_publication_refuses_existing_targets_and_other_parents() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("root");
+        std::fs::create_dir(&root).unwrap();
+        let mut staging = test_workspaces(&root).local_staging().unwrap();
+        std::fs::create_dir(root.join("existing")).unwrap();
+        assert!(staging.publish("../outside").is_err());
+        assert!(staging.publish("existing").is_err());
+        drop(staging);
+        assert!(!temp.path().join("outside").exists());
+        assert!(root.join("existing").is_dir());
+        assert_eq!(root.read_dir().unwrap().count(), 1);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn staging_cannot_publish_a_replacement_directory() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("root");
+        std::fs::create_dir(&root).unwrap();
+        let mut staging = pinned_test_root(&root).staging("connect").unwrap();
+        let stage = root.join(staging.name.as_deref().unwrap());
+        std::fs::rename(&stage, root.join("moved")).unwrap();
+        std::fs::create_dir(&stage).unwrap();
+        std::fs::write(stage.join("operator-data"), "keep").unwrap();
+        assert!(staging.publish("published").is_err());
+        drop(staging);
+        assert!(!root.join("published").exists());
+        assert_eq!(std::fs::read(stage.join("operator-data")).unwrap(), b"keep");
     }
 
     #[cfg(target_os = "linux")]
