@@ -82,6 +82,8 @@ Each round records step names and requested models. Missing host telemetry stays
 
 ## Recovery
 
+If a plan exceeds the format limits, the one permitted correction returns a hypothesis and task assignments. The workflow supplies a fixed instruction, rechecks the complete partition and dependencies, and keeps the same failure evidence. An opted-in diagnostic retains a safe error headline and up to three trailing lines. Checks should print the first actionable error, since the workflow cannot recover text missing from their output.
+
 For a paused run resolve the cause and resume that run. For a completed, unreviewed failure, keep the project, logical key, base, branch, acceptance criteria, paths, checks, predicates and measurement contract. Set `strategy.retryOf` to the failed owner's full run ID and increase its generation by exactly one. A rejected reservation never owned the objective. Clarify the objective and set an explicit new step budget. Submit this changed payload once with a stable start key unique to the successor. Reuse that key for transport retries. Never clear a reservation.
 
 The host verifies the predecessor's terminal records and sealed charges before atomically comparing the previous run ID and authority. A started review, stale snapshot, unresolved owner, missing evidence or changed gates prevent transfer. Previous charges and failed results remain in their original journals. Fresh writers start from the pinned source. Only the receiver runs the approved checks. A rejected plan with invalid size or criterion gets one correction in the next round if the remaining round, stall and step limits allow it.
