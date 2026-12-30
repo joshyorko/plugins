@@ -14,7 +14,7 @@ T3 owns managed worktrees. Give each worker a separate checkout and no cleanup r
 Before starting a run or spending agent steps, decide how the reviewer can verify each criterion.
 
 1. Match each claim to a change the reviewer can inspect, a measured result or evidence from an approved check. Reviewers cannot rerun commands. If a passing check ID alone cannot establish the claim, arrange the required evidence first. Stop if the evidence cannot safely reach the reviewer.
-2. For unattended review of authorized non-sensitive work, use `strategy.reviewPacket: true`. This requires a complete UTF-8 diff of at most 16 KiB. List only the distinct approved check IDs needed in `strategy.reviewChecks`. Each must print complete, nonempty, digest-matched stdout of at most 1,500 characters and no stderr. Keep private data and hidden tests out of the packet. Missing evidence leaves the claim unproved.
+2. For unattended review of authorized non-sensitive work, use `strategy.reviewPacket: true`. Preserve readable code and tests. Above 16 KiB the same independent reviewer must acknowledge a digest at the end of the complete diff. The full brief, including selected output and instructions, must fit 120,000 UTF-8 bytes. List only the distinct approved check IDs needed in `strategy.reviewChecks`. Each must print complete, nonempty, digest-matched stdout of at most 1,500 characters and no stderr. Keep private data and hidden tests out of the packet. Missing evidence leaves the claim unproved.
 3. Choose one candidate for one clear change. Set `strategy.directFirst: true` when the entire authorized scope can go to one writer. A new single-candidate run with one literal path, one criterion and no explicit planner defaults to direct dispatch. Use `directFirst: false` when the work needs investigation or partitioning. Explicit planner routes apply from round one unless direct work was requested. Two candidates and further rounds require planning.
 4. Respect the run's `strategy.maxAgentSteps` ceiling. A direct success needs a writer and a separate reviewer. Reserve the planner when needed and enough steps for every writer and reviewer. Zero permits deterministic work only.
 
@@ -32,6 +32,8 @@ t3 workflow store list "luna-factory-t3/$run_id/rounds/" --json
 For a requested graceful stop use `t3 workflow store set "luna-factory-t3/$run_id/stop-after-round" true`. Report the termination reason, score, target status, best round and usage when present. A partial review with `targetMet: false` leaves the performance goal open. Never replace missing telemetry with zero.
 
 ## Recover without duplicating work
+
+For overflow or non-text changes, stop before review. Ask for authorized read-only inspection with complete evidence or separately authorized reviewable scopes. Never shorten a change to fit a packet or send a partial diff. Existing runs retain their packet format. A proven size failure before any review can use the successor procedure below. Passing checks alone never grant acceptance.
 
 Have the approved check emit a concise, non-sensitive failure headline. After an invalid plan, the single bounded correction asks for task assignments without free-form instructions. The same diagnostic goes to the planner and the next admitted writer.
 
