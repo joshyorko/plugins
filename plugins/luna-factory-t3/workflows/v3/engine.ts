@@ -103,6 +103,7 @@ export type Decision = {
   commit?: string;
   failure?: string;
   score?: number;
+  patch?: string;
   verification?: string;
 };
 

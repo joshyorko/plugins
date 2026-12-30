@@ -110,8 +110,34 @@ test("one direct task spends only a writer and independent review, even on repla
   assert.equal(f.record(1).charges.length, 2);
   assert.equal(f.git("show", result.review.record.commit + ":value"), "9");
   assert.equal(f.metadata.get("r1-1-review").workspace.baseRef, result.review.record.commit);
+  assert.ok(!f.metadata.get("r1-1-review").brief.includes("diff --git"));
   assert.deepEqual(await f.run(), result);
   assert.equal(f.git("rev-parse", "HEAD"), f.input.base);
+});
+
+test("an opt-in self-contained review gets the complete Git change without changing reviewer permissions", async t => {
+  const f = await fixture(t);
+  Object.assign(f.strategy, { directFirst: true, candidates: 1, reviewPacket: true });
+  const result = await f.run();
+  assert.equal(result.result, "review");
+  const review = f.metadata.get("r1-1-review");
+  assert.equal(review.runtimeMode, "approval-required");
+  const diff = f.git("diff", "--full-index", f.input.base, result.review.record.commit);
+  assert.ok(review.brief.includes(diff));
+  assert.equal(f.record(1).decisions[0].patch, sha256(diff + "\n"));
+  assert.equal(f.metadata.size, 2);
+});
+
+test("a binary or oversize change cannot reach a reviewer as an incomplete packet", async t => {
+  for (const contents of ["9\0", "9".repeat(18_000)]) {
+    const f = await fixture(t);
+    Object.assign(f.strategy, { directFirst: true, candidates: 1, reviewPacket: true });
+    f.input.checks = [command("smoke", "process.exit(0)")];
+    f.changes["r1-1-batch-1"] = contents;
+    assert.equal((await f.run()).result, "blocked");
+    assert.equal(f.metadata.size, 1);
+    assert.ok(!f.calls.includes("stage-review"));
+  }
 });
 
 test("a rejected direct change goes back to planning with its failure and the remaining budget", async t => {
