@@ -243,6 +243,11 @@ test("usage reconciles exact step totals without inventing costs or accepting du
     ] }),
   });
   const entries = [checkpoint(2), checkpoint(1)];
+  for (const step of ["r1-1-check", "r1-1-batch-1-receive", "r1-checkpoint", "r1-3-review"]) {
+    const invalid = checkpoint(1);
+    invalid.value = invalid.value.replace("r1-plan", step);
+    assert.throws(() => summarizeUsage([invalid]), /Unbound/, step);
+  }
   const data = [1, 2].map(n => ({ runId, step: "r" + n + "-plan", tokens: 12, costUsd: 0.5 }));
   assert.equal(summarizeUsage(entries).tokens, 40);
   assert.equal(summarizeUsage(entries, data.slice(1)).costUsd, null);

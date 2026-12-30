@@ -4,6 +4,7 @@ import { runApprovedChecks, validChecks, type ApprovedCheck } from "../workflows
 import { total as sumUsage, type Charge, type Usage } from "../workflows/v3/engine.ts";
 import { digestPattern, isLiteralPath, objectId, runGit, runIdPattern, sha256, stableJson } from "../workflows/v2/git.ts";
 import { executeProofs } from "../workflows/v2/proof.ts";
+import { agentRound } from "./replay.ts";
 
 export interface EvalTask {
   readonly id: string;
@@ -271,7 +272,7 @@ export function summarizeUsage(entries: readonly { key: string; value: string }[
     if (row.runId !== runId || row.authority !== authority || row.round !== index + 1) throw Error("Inconsistent round sequence.");
     for (const item of row.charges) {
       validate(item);
-      if (!item.step.startsWith("r" + row.round + "-") || steps.has(item.step)) throw Error("Unbound or duplicate step.");
+      if (agentRound(item.step) !== String(row.round) || steps.has(item.step)) throw Error("Unbound or duplicate step.");
       steps.set(item.step, item);
     }
   }

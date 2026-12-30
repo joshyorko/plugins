@@ -11,6 +11,10 @@ async function drive(iterator: Generator): Promise<any> {
 
 let sequence = 0;
 
+export function agentRound(name: string) {
+  return /^r([1-9]\d*)-(?:plan|[12]-(?:review|batch-[1-8]))$/.exec(name)?.[1];
+}
+
 export async function replayV3(reply: (name: string, args: any) => unknown, usage?: { tokens: number; costUsd: number },
   { store = new Map<string, any>(), journal = new Map<string, any>() } = {}) {
   const calls: string[] = [];
@@ -36,8 +40,8 @@ export async function replayV3(reply: (name: string, args: any) => unknown, usag
   step.try = (name: string, schema: unknown, body: Generator) => step(name, schema, body, true);
   const agent = { *try(name: string, args: any) {
     if (journal.has(name)) return journal.get(name);
-    const round = name.slice(1, name.indexOf("-"));
-    if (store.has(`luna-factory/v3/${owner}/rounds/${round}`)) throw missing;
+    const round = agentRound(name);
+    if (!round || store.has(`luna-factory/v3/${owner}/rounds/${round}`)) throw missing;
     calls.push(name);
     metadata.set(name, args);
     const value = yield reply(name, args);
@@ -92,13 +96,21 @@ async function inspectJournal(input: any, strategy: any, runId: string, store: M
   const prefix = "luna-factory/v3/" + runId + "/rounds/";
   const count = [...store.keys()].filter(key => key.startsWith(prefix)).length;
   if (journal.has("r" + (count + 1) + "-checkpoint")) return "Missing round receipt.";
+  const uncharged = new Set<string>();
+  for (const name of journal.keys()) {
+    const round = agentRound(name);
+    if (round && Number(round) <= count) uncharged.add(name);
+  }
   for (let round = 1; round <= count; round++) {
     const snapshot = JSON.parse(store.get(prefix + round) ?? "null");
     if (snapshot?.runId !== runId || snapshot.authority !== authority || snapshot.round !== round) {
       throw Error("Checkpoint conflict.");
     }
-    if (snapshot.charges.some(({ step }: { step: string }) => !journal.has(step))) return "Incomplete round journal.";
+    if (!Array.isArray(snapshot.charges) || !snapshot.charges.length ||
+        snapshot.charges.some((charge: { step: string }) => agentRound(charge?.step) !== String(round) ||
+          !uncharged.delete(charge.step))) return "Invalid round charges.";
   }
+  if (uncharged.size) return "Missing round charges.";
   const ref = (name: string) => gitLine(source.project, ["rev-parse", "--verify", "refs/luna-factory/" + name]);
   try {
     if (await freezeSource(source.project, source.base, { requireBranch: true }) !== source.sourceRef) return "Source changed.";
@@ -138,7 +150,7 @@ if (import.meta.main) {
   const items = db.prepare("SELECT type,provider_turn_id FROM orchestration_v2_projection_turn_items WHERE thread_id=? AND run_id=?");
   const turn = db.prepare("SELECT status,json_extract(payload_json,'$.turnTokenUsage') AS usage FROM orchestration_v2_projection_provider_turns WHERE thread_id=? AND provider_turn_id=?");
   const usage = steps.filter(s => s.kind === "agent").map(s => {
-    if (!/^r\d+-(plan|\d+-(review|batch-\d+))$/.test(String(s.name))) throw Error("Unknown V3 agent step.");
+    if (!agentRound(String(s.name))) throw Error("Unknown V3 agent step.");
     const events = items.all(s.thread_id, s.turn_id);
     const ids = new Set(events.map(i => i.provider_turn_id).filter(Boolean));
     const count = (key: string) => events.filter(e => e.type === key).length;

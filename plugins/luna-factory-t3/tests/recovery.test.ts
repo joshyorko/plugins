@@ -48,7 +48,15 @@ function fixture(t: TestContext) {
   };
   const calls = () => existsSync(path + ".calls") ? readFileSync(path + ".calls", "utf8").trim().split("\n") : [];
   const publications = () => readFileSync(join(project, ".git/logs", staged), "utf8").trim().split("\n").length;
-  return { db, path, project, git, base, proposal, calls, publications, boot };
+  const replaceCharges = (modify: (charges: { step: string }[]) => void) => {
+    const state = new Map<string, string>(JSON.parse(String(db.prepare("SELECT store FROM workflow_runs").get()!.store)));
+    const key = "luna-factory/v3/" + id + "/rounds/1";
+    const round = JSON.parse(state.get(key)!);
+    modify(round.charges);
+    state.set(key, JSON.stringify(round));
+    db.prepare("UPDATE workflow_runs SET store=?").run(JSON.stringify([...state]));
+  };
+  return { db, path, project, git, base, proposal, calls, publications, boot, replaceCharges };
 }
 
 for (const cut of ["after:freeze", "after:reserve", "before:r1-1-batch-1-receive", "before:r1-1-proof",
@@ -166,16 +174,28 @@ for (const lost of [writer, reviewer]) {
   test("a sealed round cannot redispatch a missing " + lost + " even if its charge is lost", t => {
     const f = fixture(t);
     f.boot("after:r1-checkpoint", "failed");
-    const state = new Map<string, string>(JSON.parse(String(f.db.prepare("SELECT store FROM workflow_runs").get()!.store)));
-    const key = "luna-factory/v3/" + id + "/rounds/1";
-    const round = JSON.parse(state.get(key)!);
-    round.charges = round.charges.filter((charge: { step: string }) => charge.step !== lost);
-    state.set(key, JSON.stringify(round));
-    f.db.prepare("UPDATE workflow_runs SET store=?").run(JSON.stringify([...state]));
+    f.replaceCharges(charges => charges.splice(charges.findIndex(c => c.step === lost), 1));
     f.db.prepare("DELETE FROM workflow_steps WHERE name=?").run(lost);
     assert.equal(f.boot().result, "blocked");
     assert.deepEqual(f.calls(), [writer, reviewer]);
     assert.equal(f.git("for-each-ref", staged), "");
+  });
+}
+
+for (const defect of ["omitted", "duplicate", "substituted"]) {
+  test("a journaled review cannot qualify with " + defect + " charges", t => {
+    const f = fixture(t);
+    f.boot("after:stage-review");
+    const ref = f.git("rev-parse", staged);
+    f.replaceCharges(charges => {
+      if (defect === "omitted") charges.pop();
+      if (defect === "duplicate") charges[1] = charges[0];
+      if (defect === "substituted") charges[1].step = "r1-1-check";
+    });
+    assert.equal(f.boot().result, "blocked");
+    assert.deepEqual(f.calls(), [writer, reviewer]);
+    assert.equal(f.git("rev-parse", staged), ref);
+    assert.equal(f.publications(), 1);
   });
 }
 

@@ -53,7 +53,7 @@ async function fingerprint(manifest: Manifest) {
       }
     }
   }
-  const sources = ["league.ts", "eval.ts", "promotion.ts", "../workflows/v3/engine.ts",
+  const sources = ["league.ts", "eval.ts", "promotion.ts", "replay.ts", "../workflows/v3/engine.ts",
     ...["git", "checks", "proof", "repository", "candidate", "convergence"].map(name => "../workflows/v2/" + name + ".ts")];
   const verifier = await Promise.all(sources.map(async name => sha256(await readFile(join(import.meta.dirname, name)))));
   return digest({ manifest, oracles, verifier, node: process.version });
