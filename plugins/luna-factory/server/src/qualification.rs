@@ -44,156 +44,6 @@ const CANARY_REQUEST_TIMEOUT: Duration = Duration::from_secs(6);
 const MAX_BINARY_HASH_BYTES: u64 = 512 * 1024 * 1024;
 const CLOCK_SKEW_TOLERANCE_SECONDS: u64 = 60;
 
-#[cfg(test)]
-mod tests {
-    use super::{
-        CANARY_CESSATION_SCOPE, CLOCK_SKEW, TABLE_SQL, UNIX_EPOCH, advance_high_water,
-        binary_identity, canary_command_items_stopped, effective_qualification_time,
-        observe_qualification_time, qualification_timestamp, sandbox_indicated,
-    };
-    use std::fs::File;
-
-    #[test]
-    fn binary_identity_hashes_contents_when_size_and_mtime_match() {
-        let dir = tempfile::tempdir().unwrap();
-        let first = dir.path().join("first");
-        let second = dir.path().join("second");
-        std::fs::write(&first, b"codex-build-a").unwrap();
-        let modified = std::fs::metadata(&first).unwrap().modified().unwrap();
-        std::fs::write(&second, b"codex-build-b").unwrap();
-        File::open(&second)
-            .unwrap()
-            .set_times(std::fs::FileTimes::new().set_modified(modified))
-            .unwrap();
-
-        let first_metadata = std::fs::metadata(&first).unwrap();
-        let second_metadata = std::fs::metadata(&second).unwrap();
-        assert_eq!(first_metadata.len(), second_metadata.len());
-        assert_eq!(
-            first_metadata.modified().unwrap(),
-            second_metadata.modified().unwrap()
-        );
-        assert_ne!(binary_identity(&first), binary_identity(&second));
-    }
-
-    #[test]
-    fn binary_identity_rehashes_same_inode_after_mtime_is_restored() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("codex");
-        std::fs::write(&path, b"codex-build-a").unwrap();
-        let before = std::fs::metadata(&path).unwrap();
-        let identity = binary_identity(&path);
-
-        std::fs::write(&path, b"codex-build-b").unwrap();
-        std::fs::File::open(&path)
-            .unwrap()
-            .set_times(std::fs::FileTimes::new().set_modified(before.modified().unwrap()))
-            .unwrap();
-        let after = std::fs::metadata(&path).unwrap();
-
-        assert_eq!(before.len(), after.len());
-        assert_eq!(before.modified().unwrap(), after.modified().unwrap());
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::MetadataExt;
-            assert_eq!(before.ino(), after.ino());
-        }
-        assert_ne!(identity, binary_identity(&path));
-    }
-
-    #[test]
-    fn qualification_clock_rejects_rollbacks_over_sixty_seconds_and_keeps_high_water() {
-        let connection = rusqlite::Connection::open_in_memory().unwrap();
-        connection.execute_batch(TABLE_SQL).unwrap();
-        advance_high_water(&connection, 1000).unwrap();
-        advance_high_water(&connection, 940).unwrap();
-        assert_eq!(
-            advance_high_water(&connection, 939)
-                .unwrap_err()
-                .to_string(),
-            CLOCK_SKEW
-        );
-        let high_water: i64 = connection
-            .query_row(
-                "SELECT high_water FROM qualification_clock WHERE id=1",
-                [],
-                |row| row.get(0),
-            )
-            .unwrap();
-        assert_eq!(high_water, 1000);
-    }
-
-    #[test]
-    fn expired_qualification_does_not_revive_after_a_tolerated_clock_rollback() {
-        let connection = rusqlite::Connection::open_in_memory().unwrap();
-        connection.execute_batch(TABLE_SQL).unwrap();
-        advance_high_water(&connection, 1000).unwrap();
-        let effective_now = effective_qualification_time(&connection, 970).unwrap();
-        assert_eq!(effective_now, 1000);
-        assert!(980 <= effective_now, "an expired grant must stay expired");
-    }
-
-    #[test]
-    fn status_observation_persists_expiry_before_a_tolerated_clock_rollback() {
-        let mut connection = rusqlite::Connection::open_in_memory().unwrap();
-        connection.execute_batch(TABLE_SQL).unwrap();
-        advance_high_water(&connection, 1000).unwrap();
-        let observed = observe_qualification_time(&mut connection, 1200).unwrap();
-        assert_eq!(observed, 1200);
-        let tolerated_rollback = effective_qualification_time(&connection, 1150).unwrap();
-        assert_eq!(tolerated_rollback, 1200);
-        assert!(
-            1100 <= tolerated_rollback,
-            "an observed expiry must not revive"
-        );
-        assert_eq!(
-            effective_qualification_time(&connection, 1070)
-                .unwrap_err()
-                .to_string(),
-            CLOCK_SKEW
-        );
-    }
-
-    #[test]
-    fn sandbox_confirmation_rejects_codex_thread_and_network_markers() {
-        for name in [
-            "CODEX_SANDBOX",
-            "CODEX_SANDBOX_NETWORK_DISABLED",
-            "CODEX_THREAD_ID",
-            "CODEX_SANDBOX_PROFILE",
-        ] {
-            assert!(sandbox_indicated(std::ffi::OsStr::new(name)), "{name}");
-        }
-        assert!(!sandbox_indicated(std::ffi::OsStr::new("CODEX_HOME")));
-    }
-
-    #[test]
-    fn qualification_time_before_epoch_is_not_coerced_to_zero() {
-        let before_epoch = UNIX_EPOCH - std::time::Duration::from_secs(1);
-        assert_eq!(
-            qualification_timestamp(before_epoch)
-                .unwrap_err()
-                .to_string(),
-            CLOCK_SKEW
-        );
-    }
-
-    #[test]
-    fn canary_cessation_rejects_nonterminal_command_items() {
-        assert!(canary_command_items_stopped(&[]));
-        assert!(canary_command_items_stopped(&[serde_json::json!({
-            "type":"commandExecution","status":"completed","exitCode":0
-        })]));
-        assert!(!canary_command_items_stopped(&[serde_json::json!({
-            "type":"commandExecution","status":"inProgress","exitCode":null
-        })]));
-        assert_eq!(
-            CANARY_CESSATION_SCOPE,
-            "native_owner_descendants_and_reported_terminals"
-        );
-    }
-}
-
 /// Additive table. `user_version` is unchanged so older binaries still open the DB;
 /// they never read this table and therefore never execute on its behalf.
 pub const TABLE_SQL: &str = "CREATE TABLE IF NOT EXISTS execution_qualifications (fingerprint TEXT PRIMARY KEY, profile_alias TEXT NOT NULL, payload TEXT NOT NULL); CREATE TABLE IF NOT EXISTS qualification_clock (id INTEGER PRIMARY KEY CHECK(id=1), high_water INTEGER NOT NULL);";
@@ -1884,4 +1734,154 @@ pub async fn run_canary(
         ],
         cessation,
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        CANARY_CESSATION_SCOPE, CLOCK_SKEW, TABLE_SQL, UNIX_EPOCH, advance_high_water,
+        binary_identity, canary_command_items_stopped, effective_qualification_time,
+        observe_qualification_time, qualification_timestamp, sandbox_indicated,
+    };
+    use std::fs::File;
+
+    #[test]
+    fn binary_identity_hashes_contents_when_size_and_mtime_match() {
+        let dir = tempfile::tempdir().unwrap();
+        let first = dir.path().join("first");
+        let second = dir.path().join("second");
+        std::fs::write(&first, b"codex-build-a").unwrap();
+        let modified = std::fs::metadata(&first).unwrap().modified().unwrap();
+        std::fs::write(&second, b"codex-build-b").unwrap();
+        File::open(&second)
+            .unwrap()
+            .set_times(std::fs::FileTimes::new().set_modified(modified))
+            .unwrap();
+
+        let first_metadata = std::fs::metadata(&first).unwrap();
+        let second_metadata = std::fs::metadata(&second).unwrap();
+        assert_eq!(first_metadata.len(), second_metadata.len());
+        assert_eq!(
+            first_metadata.modified().unwrap(),
+            second_metadata.modified().unwrap()
+        );
+        assert_ne!(binary_identity(&first), binary_identity(&second));
+    }
+
+    #[test]
+    fn binary_identity_rehashes_same_inode_after_mtime_is_restored() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("codex");
+        std::fs::write(&path, b"codex-build-a").unwrap();
+        let before = std::fs::metadata(&path).unwrap();
+        let identity = binary_identity(&path);
+
+        std::fs::write(&path, b"codex-build-b").unwrap();
+        std::fs::File::open(&path)
+            .unwrap()
+            .set_times(std::fs::FileTimes::new().set_modified(before.modified().unwrap()))
+            .unwrap();
+        let after = std::fs::metadata(&path).unwrap();
+
+        assert_eq!(before.len(), after.len());
+        assert_eq!(before.modified().unwrap(), after.modified().unwrap());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            assert_eq!(before.ino(), after.ino());
+        }
+        assert_ne!(identity, binary_identity(&path));
+    }
+
+    #[test]
+    fn qualification_clock_rejects_rollbacks_over_sixty_seconds_and_keeps_high_water() {
+        let connection = rusqlite::Connection::open_in_memory().unwrap();
+        connection.execute_batch(TABLE_SQL).unwrap();
+        advance_high_water(&connection, 1000).unwrap();
+        advance_high_water(&connection, 940).unwrap();
+        assert_eq!(
+            advance_high_water(&connection, 939)
+                .unwrap_err()
+                .to_string(),
+            CLOCK_SKEW
+        );
+        let high_water: i64 = connection
+            .query_row(
+                "SELECT high_water FROM qualification_clock WHERE id=1",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(high_water, 1000);
+    }
+
+    #[test]
+    fn expired_qualification_does_not_revive_after_a_tolerated_clock_rollback() {
+        let connection = rusqlite::Connection::open_in_memory().unwrap();
+        connection.execute_batch(TABLE_SQL).unwrap();
+        advance_high_water(&connection, 1000).unwrap();
+        let effective_now = effective_qualification_time(&connection, 970).unwrap();
+        assert_eq!(effective_now, 1000);
+        assert!(980 <= effective_now, "an expired grant must stay expired");
+    }
+
+    #[test]
+    fn status_observation_persists_expiry_before_a_tolerated_clock_rollback() {
+        let mut connection = rusqlite::Connection::open_in_memory().unwrap();
+        connection.execute_batch(TABLE_SQL).unwrap();
+        advance_high_water(&connection, 1000).unwrap();
+        let observed = observe_qualification_time(&mut connection, 1200).unwrap();
+        assert_eq!(observed, 1200);
+        let tolerated_rollback = effective_qualification_time(&connection, 1150).unwrap();
+        assert_eq!(tolerated_rollback, 1200);
+        assert!(
+            1100 <= tolerated_rollback,
+            "an observed expiry must not revive"
+        );
+        assert_eq!(
+            effective_qualification_time(&connection, 1070)
+                .unwrap_err()
+                .to_string(),
+            CLOCK_SKEW
+        );
+    }
+
+    #[test]
+    fn sandbox_confirmation_rejects_codex_thread_and_network_markers() {
+        for name in [
+            "CODEX_SANDBOX",
+            "CODEX_SANDBOX_NETWORK_DISABLED",
+            "CODEX_THREAD_ID",
+            "CODEX_SANDBOX_PROFILE",
+        ] {
+            assert!(sandbox_indicated(std::ffi::OsStr::new(name)), "{name}");
+        }
+        assert!(!sandbox_indicated(std::ffi::OsStr::new("CODEX_HOME")));
+    }
+
+    #[test]
+    fn qualification_time_before_epoch_is_not_coerced_to_zero() {
+        let before_epoch = UNIX_EPOCH - std::time::Duration::from_secs(1);
+        assert_eq!(
+            qualification_timestamp(before_epoch)
+                .unwrap_err()
+                .to_string(),
+            CLOCK_SKEW
+        );
+    }
+
+    #[test]
+    fn canary_cessation_rejects_nonterminal_command_items() {
+        assert!(canary_command_items_stopped(&[]));
+        assert!(canary_command_items_stopped(&[serde_json::json!({
+            "type":"commandExecution","status":"completed","exitCode":0
+        })]));
+        assert!(!canary_command_items_stopped(&[serde_json::json!({
+            "type":"commandExecution","status":"inProgress","exitCode":null
+        })]));
+        assert_eq!(
+            CANARY_CESSATION_SCOPE,
+            "native_owner_descendants_and_reported_terminals"
+        );
+    }
 }
