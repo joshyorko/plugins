@@ -56,7 +56,7 @@ Choose the strategy for the task. The project supplies all workloads, criteria, 
 | --- | --- |
 | `directFirst` | New runs default to direct dispatch for one candidate, one literal path and one criterion with no explicit planner. Set `false` to require planning or `true` to send one candidate's complete scope to one writer. Later rounds use planning. Replays preserve the original choice, including older runs that defaulted to planning. |
 | `maxAgentSteps` | Nonnegative integer ceiling on logical agent steps. Reserve writers and reviewers before dispatch. Zero permits deterministic checks only. A provider retry inside one step requires separate accounting. |
-| `reviewPacket` | Opt in on non-sensitive work to include a complete UTF-8 Git patch in the independent review. A binary or oversized patch (over 16 KiB) blocks the packet. Reviewer permissions stay unchanged. |
+| `reviewPacket` | Opt in on non-sensitive work to deliver the full UTF-8 base-to-head patch and selected check output to one independent reviewer. See [packet capacity](#packet-capacity). Reviewer permissions stay unchanged. |
 | `reviewChecks` | Select approved check IDs whose stdout the reviewer needs. Requires `reviewPacket`. Empty, truncated or digest-mismatched output and nonempty stderr block the review. Keep selected output under 1,500 characters and free of private data. |
 | `repairChecks` | Opt in by approved check ID to share a bounded non-sensitive failure diagnostic with the next planner and writer. Only complete digest-matched single-stream output qualifies. Keep secrets and private data out of these checks. |
 | `retryOf` | Name the exact failed owner for a new generation with a finite `maxAgentSteps`. See recovery below. |
@@ -65,6 +65,14 @@ Choose the strategy for the task. The project supplies all workloads, criteria, 
 | `checkTimeoutMs` | Positive integer per approved command, including baseline and measurement. Default 120000, maximum 86400000. |
 | `reviewTimeoutMinutes` | Positive integer per independent review attempt. Default 20, maximum 1440. A timeout leaves the outcome unknown. |
 | `stageBestOnExit` | Default false. Set true to offer the best fully verified performance improvement on hard budget, plateau or requested stop. `termination`, `bestRound`, `score` and `targetMet` distinguish partial progress from a reached goal. Blocked runs and runs without a verified improvement cannot stage a partial result. |
+
+### Packet capacity
+
+Keep implementation, comments and tests intact. Changes through 16 KiB use the ordinary inline verdict. Larger changes use one complete brief with a SHA-256 receipt after the final diff line. A missing or mismatched receipt blocks staging. The receiver also checks the pinned base, candidate, byte count and patch digest. The receipt binds delivery. Every criterion still needs independent evidence.
+
+The full brief has a 120,000 UTF-8 byte budget, including instructions, goal, selected outputs and receipt. This conservatively fits the measured 120,000-character T3 turn limit and the default Luna context. A smaller provider context can fail sooner. Binary data, invalid UTF-8 or overflow stops before review. No text is truncated. Request explicit read-only inspection with the required evidence available, or agree on separate reviewable scopes. Never silently disable packet privacy or drop evidence.
+
+A terminal failure caused by a verified size overflow can use the [successor procedure](#recovery) after checking that no reviewer started. Every check and review runs afresh. Existing runs retain their frozen packet format. See [native qualification](skills/verify-luna-factory-t3/features/native.md#large-review-packets).
 
 ### Recovery, graceful stop and accounting
 

@@ -3,7 +3,9 @@ import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { gitLine, runIdPattern, sha256, stableJson } from "./git.ts";
 import { matchesChecks } from "./checks.ts";
-import { checkFailure } from "./engine.ts";
+import { checkFailure, completeOutput } from "./engine.ts";
+import { capacityFailure } from "./packet.ts";
+import { revalidateSubject } from "./repository.ts";
 
 type Source = { project: string; authority: string; base: string; sourceRef: string; generation: number; paths: readonly string[] };
 
@@ -87,6 +89,32 @@ async function failedGeneration(db: DatabaseSync, source: Source, key: string, o
     for (const [index, decision] of round.decisions.entries()) {
       const arm = name + "-" + (index + 1);
       if (decision.status === "blocked") {
+        const patch = saved.get(arm + "-patch");
+        if (patch?.outcome === "failed") {
+          const overflow = freeze.value.boundedReview === true
+            ? patch.reason === capacityFailure && decision.reason === capacityFailure
+            : patch.reason === "Git diff failed: ERR_CHILD_PROCESS_STDIO_MAXBUFFER" &&
+              decision.reason === "Complete review patch unavailable.";
+          const proof = saved.get(arm + "-proof");
+          const checks = saved.get(arm + "-check");
+          if (!overflow || result.result !== "blocked" || old.strategy.reviewPacket !== true ||
+              decision.patch || proof?.outcome !== "done" || proof.value?.status !== "pass" ||
+              proof.value.commit !== decision.commit || proof.value.tree !== decision.tree ||
+              checks?.outcome !== "done" || checks.value?.status !== "pass" ||
+              !matchesChecks(decision.commit, old.input.checks, checks.value) ||
+              !(old.strategy.reviewChecks ?? []).every((id: string) => checks.value.checks.some(
+                (c: any) => c.id === id && c.outputExcerpt && completeOutput(c)))) return null;
+          const metric = old.strategy.metric;
+          const measured = saved.get(arm + "-measure");
+          if (metric && (measured?.outcome !== "done" || measured.value?.status !== "pass" ||
+              !matchesChecks(decision.commit, [metric.check], measured.value))) return null;
+          try {
+            const pin = "refs/luna-factory/progress/" + id + "/" + arm + "-verify";
+            if (await gitLine(project, ["rev-parse", "--verify", pin]) !== decision.commit) return null;
+            await revalidateSubject(freeze.value, proof.value, old.input.predicates ?? []);
+          } catch { return null; }
+          continue;
+        }
         if (!round.charges.some((c: any) => c.step.startsWith(arm + "-batch-") &&
             saved.get(c.step)?.status === "blocked")) return null;
       } else {

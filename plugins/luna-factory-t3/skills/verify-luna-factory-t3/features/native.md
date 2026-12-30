@@ -22,6 +22,16 @@ Run `node plugins/luna-factory-t3/eval/self-host.ts "$proof" "$(git rev-parse HE
 
 Run `node plugins/luna-factory-t3/eval/holdout.ts "$proof" "$run" "$review" "$freeze"`. Require paired results with equal outcomes. Use `node plugins/luna-factory-t3/eval/eval.ts usage --rounds "$rounds"` on the exported checkpoints. Retain null measurements.
 
+## Large review packets
+
+Run `node --test --test-name-pattern='packet|capacity|clipped or rebound|over-capacity' plugins/luna-factory-t3/tests/workflow.test.ts plugins/luna-factory-t3/tests/registration.test.ts`. The offline tests use real Git changes and checks with simulated reviewer decisions. They exercise the UTF-8 boundary, selected evidence, replay, corrupted receipts and recovery after both older and current size failures.
+
+With an explicitly authorized native reviewer, use a disposable T3 home and a synthetic two-file diff. Put a contradictory assertion and an unpredictable label in the last test. Verify the full Git bytes against the delivered turn, require the final label and the correct veto, and compare the returned packet digest with SHA-256 of the entire brief before the receipt line. Check the permission mode, actual model, agent attempts, provider turns and approvals separately.
+
+On T3 nightly 20261230.7032, the turn guard counted 120,000 characters. The step projection shortened JSON at 8,000 characters, while pause and resume preserved complete strings through 262,144 characters in a synthetic probe. The default Luna catalog reported 272,000 context tokens with 95% effective. Its 10,000-token tool truncation policy does not size incoming briefs. Do not reconstruct evidence from the shortened step display.
+
+The native fixture delivered a 22,794-byte patch in one 24,494-byte brief. Luna found the last assertion mismatch, returned both private fixture labels and matched the digest. One logical step took two provider turns including a submission reminder. This qualifies reviewer delivery only.
+
 ## Gotchas
 
 A blocked result under a completed workflow has no review. A progress ref cannot substitute for the staged object. Never answer keep or discard during verification.

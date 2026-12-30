@@ -8,6 +8,7 @@ import { charge, measurement, repairDiagnostic, total, validatePlan } from "../w
 import { runApprovedChecks } from "../workflows/lib/checks.ts";
 import { isReview } from "../workflows/lib/candidate.ts";
 import { sha256 } from "../workflows/lib/git.ts";
+import { capacityFailure, inlineBytes, renderPacket, turnBytes } from "../workflows/lib/packet.ts";
 import { replayFactory } from "../eval/replay.ts";
 
 const runId = "7".repeat(32);
@@ -31,9 +32,9 @@ async function fixture(t: TestContext) {
   git("add", "value");
   git("commit", "-qm", "base");
   const base = git("rev-parse", "HEAD");
-  function proposal(parent: string, path: string, value: string) {
+  function proposal(parent: string, path: string, value: string | Buffer) {
     const source = join(scratch, "new");
-    writeFileSync(source, value + "\n");
+    writeFileSync(source, typeof value === "string" ? value + "\n" : value);
     const blob = git("hash-object", "-w", source);
     const env = { ...process.env, GIT_INDEX_FILE: join(scratch, "index") };
     const index = (...args: string[]) => execFileSync("git", ["-C", project, ...args], { env, encoding: "utf8" }).trim();
@@ -216,13 +217,117 @@ test("an opt-in self-contained review gets the complete Git change without chang
   assert.equal(f.metadata.size, 2);
 });
 
-test("a binary or oversize change cannot reach a reviewer as an incomplete packet", async t => {
-  for (const contents of ["9\0", "9".repeat(18_000)]) {
+test("review capacity includes UTF-8 headers, selected evidence and the final receipt", () => {
+  const base = "a".repeat(40), head = "b".repeat(40);
+  const render = (text: string, prefix = "check: ✓\n") => renderPacket(prefix, base, head,
+    { base, head, bytes: Buffer.byteLength(text), digest: sha256(text), text });
+  for (const size of [inlineBytes - 1, inlineBytes, inlineBytes + 1]) {
+    const text = "界" + "x".repeat(size - 3);
+    const packet = render(text);
+    assert.equal(!!packet.receipt, size > inlineBytes);
+    assert.ok(packet.brief.includes(text));
+  }
+  const probe = "a".repeat(inlineBytes + 1);
+  const limit = turnBytes - (Buffer.byteLength(render(probe).brief) - probe.length);
+  const patch = "x".repeat(limit);
+  assert.equal(Buffer.byteLength(render(patch).brief), turnBytes);
+  assert.equal(Buffer.byteLength(render(patch.slice(1)).brief), turnBytes - 1);
+  for (const extra of ["a", "界"]) {
+    assert.throws(() => render(patch + extra), { message: capacityFailure });
+    assert.throws(() => render(patch, "check: ✓\n" + extra), { message: capacityFailure });
+  }
+});
+
+test("a complete large packet reaches one independent reviewer through the last changed test and replays", async t => {
+  const f = await fixture(t);
+  Object.assign(f.strategy, { directFirst: true, candidates: 1, maxAgentSteps: 2, reviewPacket: true, reviewChecks: ["public"] });
+  f.input.authorizedWritePaths = ["rates.mjs", "rates.test.mjs"];
+  f.input.checks = [command("public", "import('./rates.test.mjs').then(() => console.log('rate checks passed'))"),
+    command("private", "console.log('do not disclose')")];
+  const rows = Array.from({length: 700}, (_, i) => '  ["region-' + i + '", ' + i + '], // updated');
+  const source = ["const rates = new Map([", ...rows, "]);", "export default key => rates.get(key) ?? -1;"].join("\n");
+  const last = 'assert.equal(rate("outside"), -1);';
+  const checks = ['import assert from "node:assert/strict";', 'import rate from "./rates.mjs";', last].join("\n");
+  f.hooks["r1-1-batch-1"] = ({workspace}) => {
+    const first = f.proposal(workspace.baseRef, "rates.mjs", source);
+    const both = f.proposal(first, "rates.test.mjs", checks);
+    return { status: "proposed", commit: f.git("commit-tree", f.git("rev-parse", both + "^{tree}"), "-p", workspace.baseRef, "-m", "Both files") };
+  };
+  f.hooks["r1-1-review"] = ({brief,workspace,runtimeMode}) => {
+    const head = workspace.baseRef;
+    assert.equal(runtimeMode, "approval-required");
+    const diff = f.git("diff", "--full-index", "--no-renames", f.input.base, head) + "\n";
+    assert.ok(Buffer.byteLength(diff) > 16_384 && diff.endsWith("+" + last + "\n"));
+    assert.ok(brief.includes(diff) && brief.includes("rate checks passed") && !brief.includes("do not disclose"));
+    const digest = sha256(brief.slice(0, brief.indexOf(diff) + diff.length));
+    assert.ok(brief.endsWith(digest));
+    return { head, packetSha256: digest, criteria: [{id:"A1",status:"pass",evidence:last}] };
+  };
+  const result = await f.run();
+  assert.equal(result.result, "review", result.reason);
+  assert.equal(result.agentSteps, 2);
+  const diff = f.git("diff", "--full-index", f.input.base, result.review.record.commit) + "\n";
+  assert.equal(f.record(1).decisions[0].patch, sha256(diff));
+  const calls = f.calls.slice();
+  assert.deepEqual(await f.run(), result);
+  assert.deepEqual(f.calls, calls);
+});
+
+test("a clipped or rebound patch checkpoint cannot dispatch a missing review", async t => {
+  for (const key of ["text", "head", "base", "digest", "bytes"]) {
+    const f = await fixture(t);
+    Object.assign(f.strategy, {directFirst:true,candidates:1,reviewPacket:true});
+    f.input.checks = [command("unit", "process.exit(0)")];
+    f.changes["r1-1-batch-1"] = "x".repeat(18_000);
+    f.hooks["r1-1-review"] = () => { throw Error("interrupt"); };
+    await assert.rejects(f.run(), /interrupt/);
+    const snapshot = f.journal.get("r1-1-patch").value;
+    snapshot[key] = key === "bytes" ? 1 : snapshot[key].slice(0, -1);
+    const prior = f.calls.length;
+    assert.equal((await f.run()).result, "blocked");
+    assert.ok(!f.calls.slice(prior).includes("r1-1-review"));
+    assert.ok(!f.calls.includes("stage-review"));
+  }
+});
+
+test("an already frozen run keeps its original packet contract after upgrade", async t => {
+  const f = await fixture(t);
+  Object.assign(f.strategy, { directFirst: true, candidates: 1, reviewPacket: true });
+  f.input.checks = [command("smoke", "process.exit(0)")];
+  f.changes["r1-1-batch-1"] = "9".repeat(18_000);
+  f.store.set(prefix + "/stop-after-round", true);
+  assert.equal((await f.run()).result, "stopped");
+  delete f.journal.get("freeze").value.boundedReview;
+  f.store.delete(prefix + "/stop-after-round");
+  f.journal.delete("before-start");
+  assert.equal((await f.run()).result, "blocked");
+  assert.equal(f.journal.get("r1-1-patch").reason, "Git diff failed: ERR_CHILD_PROCESS_STDIO_MAXBUFFER");
+  assert.equal(f.metadata.has("r1-1-review"), false);
+});
+
+test("large packets reject missing or incorrect evidence acknowledgments", async t => {
+  for (const digest of [undefined, "a".repeat(64)]) {
     const f = await fixture(t);
     Object.assign(f.strategy, { directFirst: true, candidates: 1, reviewPacket: true });
     f.input.checks = [command("smoke", "process.exit(0)")];
-    f.changes["r1-1-batch-1"] = contents;
+    f.changes["r1-1-batch-1"] = "9".repeat(18_000);
+    f.hooks["r1-1-review"] = ({workspace}) => ({head:workspace.baseRef, packetSha256:digest,
+      criteria:[{id:"A1",status:"pass",evidence:"incomplete"}]});
     assert.equal((await f.run()).result, "blocked");
+    assert.equal(f.metadata.size, 2);
+    assert.ok(!f.calls.includes("stage-review"));
+  }
+});
+
+test("a binary, invalid UTF-8 or over-capacity change never sends partial evidence", async t => {
+  for (const contents of ["9\0", Buffer.from([0xc3, 0x28]), "9".repeat(120_001), "界".repeat(40_000)]) {
+    const f = await fixture(t);
+    Object.assign(f.strategy, { directFirst: true, candidates: 1, reviewPacket: true });
+    f.input.checks = [command("smoke", "process.exit(0)")];
+    f.hooks["r1-1-batch-1"] = ({workspace}) => ({ status:"proposed", commit:f.proposal(workspace.baseRef, "value", contents) });
+    const result = await f.run();
+    assert.equal(result.result, "blocked");
+    assert.match(result.reason, typeof contents === "string" && contents.length > 20_000 ? /120,000.*inspection/ : /UTF-8/);
     assert.equal(f.metadata.size, 1);
     assert.ok(!f.calls.includes("stage-review"));
   }
