@@ -9,7 +9,7 @@ import { revalidateSubject } from "./repository.ts";
 
 type Source = { project: string; authority: string; base: string; sourceRef: string; generation: number; paths: readonly string[] };
 
-const hostDatabase = () => join(process.env.T3CODE_HOME || join(homedir(), ".t3"), "userdata", "statev2.sqlite");
+export const hostDatabase = () => join(process.env.T3CODE_HOME || join(homedir(), ".t3"), "userdata", "statev2.sqlite");
 
 export async function writerCheckout(project: string, run: string, name: string, database = hostDatabase()) {
   const { DatabaseSync } = await import("node:sqlite");
@@ -41,7 +41,7 @@ function contract({ input, strategy }: any) {
   return stableJson({ gates, mode: strategy.mode, metric: strategy.metric, regression: strategy.regression });
 }
 
-async function failedGeneration(db: DatabaseSync, source: Source, key: string, owner: Owner, next: any) {
+export async function failedGeneration(db: DatabaseSync, source: Source, key: string, owner: Owner, next: any) {
   const id = owner.runId;
   const prior = db.prepare(`SELECT input_json, result_json FROM workflow_runs WHERE run_id=? AND workflow='luna-factory-t3'
     AND version=3 AND status='completed' AND ended_at IS NOT NULL AND pauses=0`).get(id);

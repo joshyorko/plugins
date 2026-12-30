@@ -6,6 +6,7 @@ Run `node --test plugins/luna-factory-t3/tests/*.test.ts` from the repository ro
 | --- | --- |
 | Require every mandatory baseline check before reporting a met target | T3 baseline proof and `tests/workflow.test.ts` |
 | Deliver a complete, digest-bound packet or block before review. Keep a started reviewer ineligible for transfer | `workflows/lib/packet.ts`, `tests/workflow.test.ts` and `tests/registration.test.ts` |
+| Separate repair history from review evidence. A historical measurement dispute consumes one slot without transferring ownership or replacing the veto | `workflows/lib/dispute.ts` and `tests/dispute.test.ts` |
 | Charge every admitted role and reserve the entire proposed round | T3 step budget and `tests/workflow.test.ts` |
 | Match each closed round's agent steps to charges exactly once | `eval/replay.ts#inspectJournal`, `eval/eval.ts#summarizeUsage` and `tests/recovery.test.ts` |
 | Preserve explicit planner choices and predeclare reviewer evidence before dispatch | T3 freeze and admission, `tests/workflow.test.ts` |

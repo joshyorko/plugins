@@ -11,6 +11,8 @@ Build `{input, strategy}`. Use a clean named branch in a trusted local project. 
 
 T3 owns managed worktrees. Give each worker a separate checkout and no cleanup rights over inherited directories, siblings or evidence. A writer needing scratch can create and clean only its own fresh leaf inside its checkout. Keep it out of the commit. Luna gives each approved command a separate temporary directory and removes it after the command exits.
 
+Put every mandatory requirement in `acceptance`, fixed predicates or approved checks. Keep changing repair instructions and historical observations in `objective`. The planner and writer receive that history. A fresh reviewer receives the frozen criteria and current host results identified by run, step, base, commit and digest. Only selected checks disclose stdout.
+
 Before starting a run or spending agent steps, decide how the reviewer can verify each criterion.
 
 1. Match each claim to a change the reviewer can inspect, a measured result or evidence from an approved check. Reviewers cannot rerun commands. If a passing check ID alone cannot establish the claim, arrange the required evidence first. Stop if the evidence cannot safely reach the reviewer.
@@ -42,6 +44,20 @@ The receiver runs approved host checks. Writers leave complete scoped edits unst
 For a completed failed owner without review, use `strategy.retryOf` with that exact run ID. Preserve the logical key, project, base, branch, acceptance, write paths, checks, predicates and measurement contract. Increment the owner's generation once, clarify the objective, and set a finite `maxAgentSteps`. A subsequent reservation refusal does not change the owner. Use one stable start key for the new payload and repeat it only for ambiguous delivery. Preserve all earlier records.
 
 For a waiting agent, open the exact T3 thread and inspect any pending request. Only a human can approve it. A timeout cancels the pending request and pauses the run. It grants no permission and gives no verdict. After resolving the cause, use `t3 workflow resume "$run_id"` to retry the paused step. A new provider attempt may incur cost. Reuse successful steps. Never change the objective key, bypass approvals or clear an owner to retry. Terminal runs cannot resume.
+
+### Disputed historical check
+
+Only on explicit authorization for one new independent review of a specific historical measurement, follow this procedure. Check the disputed criterion, prior failed check, exact original owner and commit, and the full original decision's `failure` digest in its sealed round. Confirm every mandatory requirement is in the frozen gates. Never use this to contest a substantive veto.
+
+```sh
+workflows="${T3CODE_WORKFLOWS:-${T3CODE_HOME:-$HOME/.t3}/workflows}"
+payload="$(node "$workflows/lib/dispute.ts" "$owner" "$commit" "$criterion" "$check" "$veto_sha256")" &&
+  t3 workflow start luna-factory-t3 --key "historical-check-$owner" --input "$payload" --json
+```
+
+Use the same Node and Git versions as the host. Preparation is read-only and requires a terminal, single-arm direct feature repair with a legacy mixed packet, one veto, a verified earlier failure and complete, passing selected evidence. The prior measurement must appear in the repair objective and veto and be absent from criteria and current selected output. Keep the payload private.
+
+The original owner and veto remain in place. One permanent slot funds fresh proofs, all approved checks and at most one independent reviewer step on the exact commit. No planner, writer or automatic keep. A failed gate, unknown result or second veto ends the attempt. For uncertain delivery inspect the same key and run. Never rotate keys, clear the slot, retry the reviewer or change the inputs.
 
 ## Operator review
 

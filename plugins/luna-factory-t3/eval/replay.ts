@@ -1,6 +1,7 @@
 import { freezeSource, gitLine, runIdPattern, sha256, stableJson } from "../workflows/lib/git.ts";
 import { matchesChecks } from "../workflows/lib/checks.ts";
 import { revalidateSubject } from "../workflows/lib/repository.ts";
+import { disputeKey } from "../workflows/lib/dispute.ts";
 
 // Only the scheduler is simulated. Its journal can survive the process in fault tests.
 async function drive(iterator: Generator): Promise<any> {
@@ -39,19 +40,20 @@ export async function replayFactory(reply: (name: string, args: any) => unknown,
   }
   step.try = (name: string, schema: unknown, body: Generator) => step(name, schema, body, true);
   let pause: { result: string; step: string } | undefined;
-  function* agent(name: string, args: any) {
+  function* agent(name: string, args: any, capture = false) {
     if (journal.has(name)) return journal.get(name);
     const round = agentRound(name);
     if (!round || store.has(`luna-factory-t3/${owner}/rounds/${round}`)) throw missing;
     calls.push(name);
     metadata.set(name, args);
     const value = yield reply(name, args);
-    if (value instanceof Error) { pause = { result: "paused", step: name }; throw pause; }
-    const result = value === null ? { outcome: "failed", reason: "recorded failure" }
+    if (!capture && value instanceof Error) { pause = { result: "paused", step: name }; throw pause; }
+    const result = value === null || value instanceof Error ? { outcome: "failed", reason: "recorded failure" }
       : { outcome: "done", value, usage };
     journal.set(name, result);
     return result;
   }
+  agent.try = (name: string, args: any) => agent(name, args, true);
   const schema: any = new Proxy(() => schema, { get: () => schema });
   const runtime = {
     step, agent, title: function* () {},
@@ -93,10 +95,16 @@ async function inspectJournal(input: any, strategy: any, runId: string, store: M
   if (!source) return journal.size ? "Missing freeze." : undefined;
   const authority = sha256(stableJson({ version: 3, value: input, strategy }));
   const owner = store.get("luna-factory/candidate/" + sha256(stableJson([input.project, input.logicalKey])));
+  const dispute = strategy.dispute;
+  const attempt = dispute ? store.get(disputeKey(dispute.owner)) : owner;
+  if (dispute && journal.get("reserve") === true && (owner?.runId !== dispute.owner ||
+      owner.authority !== dispute.authority || sha256(store.get("luna-factory-t3/" + dispute.owner + "/rounds/1") ?? "") !== dispute.checkpoint)) {
+    return "Stale disputed owner.";
+  }
   if (!runIdPattern.test(runId) || source.authority !== authority || source.project !== input.project ||
       source.base !== input.base || source.generation !== input.generation ||
       stableJson(source.paths) !== stableJson(input.authorizedWritePaths) ||
-      (journal.has("reserve") && (owner?.runId !== runId || owner.authority !== authority))) return "Stale authority.";
+      (journal.has("reserve") && (attempt?.runId !== runId || attempt.authority !== authority))) return "Stale authority.";
   const prefix = "luna-factory-t3/" + runId + "/rounds/";
   const count = [...store.keys()].filter(key => key.startsWith(prefix)).length;
   if (journal.has("r" + (count + 1) + "-checkpoint")) return "Missing round receipt.";
@@ -110,7 +118,8 @@ async function inspectJournal(input: any, strategy: any, runId: string, store: M
     if (snapshot?.runId !== runId || snapshot.authority !== authority || snapshot.round !== round) {
       throw Error("Checkpoint conflict.");
     }
-    if (!Array.isArray(snapshot.charges) || !snapshot.charges.length ||
+    if (stableJson(snapshot.dispute) !== stableJson(dispute) ||
+        !Array.isArray(snapshot.charges) || (!snapshot.charges.length && !dispute) ||
         snapshot.charges.some((charge: { step: string }) => agentRound(charge?.step) !== String(round) ||
           !uncharged.delete(charge.step))) return "Invalid round charges.";
   }
@@ -129,8 +138,8 @@ async function inspectJournal(input: any, strategy: any, runId: string, store: M
       if (!/^r\d+-[12]-proof$/.test(name) || row.value?.status !== "pass") continue;
       const prefix = name.slice(0, -6);
       const subject = row.value;
-      if (!staged && !journal.has(prefix + "-review") &&
-          await ref("progress/" + runId + "/" + prefix + "-verify") !== subject.commit) return "Stale Git pin.";
+      if ((dispute || (!staged && !journal.has(prefix + "-review"))) &&
+          await ref("progress/" + (dispute?.owner ?? runId) + "/" + prefix + "-verify") !== subject.commit) return "Stale Git pin.";
       await revalidateSubject(source, subject, input.predicates ?? []);
       for (const suffix of ["-check", "-measure"]) {
         const receipt = journal.get(prefix + suffix)?.value;
@@ -176,6 +185,8 @@ if (import.meta.main) {
     const { input, strategy } = JSON.parse(String(run.input_json));
     const key = "luna-factory/candidate/" + sha256(stableJson([input.project, input.logicalKey]));
     const stored = db.prepare("SELECT key,value_json FROM workflow_store WHERE key=? OR key LIKE ?").all(key, "luna-factory-t3/" + runId + "/%");
+    if (strategy.dispute) stored.push(...db.prepare("SELECT key,value_json FROM workflow_store WHERE key IN (?,?)")
+      .all(disputeKey(strategy.dispute.owner), "luna-factory-t3/" + strategy.dispute.owner + "/rounds/1"));
     db.close();
     const store = new Map(stored.map(row => [String(row.key), JSON.parse(String(row.value_json))]));
     const journal = new Map(steps.map(step => [String(step.name), JSON.parse(String(step.result_json))]));

@@ -42,6 +42,8 @@ t3 workflow start luna-factory-t3 --key "$key" --input "$payload" --json
 
 Before starting, identify how a read-only reviewer can verify each criterion. Use a review packet only when the complete change and selected check outputs are safe to share. The reviewer cannot run checks.
 
+Put every requirement in the ordered acceptance criteria, approved checks or fixed predicates. The objective is a working brief for the planner and writers and can contain older repair observations. New reviewers see the immutable criteria, base, head, run, check step, exit codes and host binding. Selected stdout carries its own digest. The original brief and earlier failures remain in the workflow history. Existing runs retain their original review format.
+
 The first round can go directly to a writer. When planning is needed, the planner uses prior evidence to partition the authorized paths into one to eight ordered tasks per approach and names dependencies. One or two approaches can run concurrently in isolated worktrees. Each batch must produce a nonempty change. A receiver rebuilds each contribution against its exact parent. The engine serializes measurement, stops checks at the first failure and sends qualified trees to fresh reviewers. An unknown outcome blocks selection. Every criterion must pass on the exact commit. Feature and defect ties use plan order. No run automatically keeps or publishes a change.
 
 Choose the strategy for the task. The project supplies all workloads, criteria, checks and measurement policy.
@@ -99,6 +101,12 @@ The host verifies the predecessor's terminal records and sealed charges before a
 The workflow checks the exact registered root in the local T3 projection before reserving the objective. Register a missing project, then resume the paused run. The planner uses the supplied packet without shell commands. For authorized non-sensitive changes use `reviewPacket: true` to supply the full bounded diff to the independent reviewer. Select only approved evidence in `reviewChecks`. With packet sharing off, inspection can require a native approval.
 
 Inspect waiting approvals in the agent thread. A timeout cancels the pending request and pauses the workflow. It conveys no decision. After resolving the cause, resume the same run with `t3 workflow resume "$run_id"`. Completed steps are retained. A retry may incur provider cost. Never delete ownership records or rotate logical keys. Same-generation recovery still requires identical authority and proof that the first planner never launched.
+
+### One review for a misattributed historical measurement
+
+An explicitly disputed, pre-fix review can qualify for [one independent review of the same commit](skills/luna-factory-t3/SKILL.md#disputed-historical-check). The read-only helper reconstructs the exact delivered, acknowledged packet and checks the sealed veto against its single failed criterion. It requires a one-round direct feature repair of a different pinned attempt whose approved diagnostic contained the same measured value and unit as the repair brief and veto. The current selected evidence must be complete and passing, with that measurement absent from both the criteria and current output.
+
+The workflow compares the entire request with the original contract. A transaction reserves one permanent slot per original owner without transferring the objective. It revalidates Git and predicates, reruns the approved commands and requests one fresh independent decision on every criterion. The attempt records its own charges and links the original veto, checkpoint, patch and packet digests. Failures consume the slot. The reviewer cannot create another candidate or remove a veto. Even a unanimous pass only stages a local review for the operator.
 
 ## Review and keep
 

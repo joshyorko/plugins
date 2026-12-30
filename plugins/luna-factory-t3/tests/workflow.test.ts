@@ -238,6 +238,32 @@ test("review capacity includes UTF-8 headers, selected evidence and the final re
   }
 });
 
+test("review uses only immutable criteria and current host evidence, even when repair history says the opposite", async t => {
+  for (const pass of [true, false]) {
+    const f = await fixture(t);
+    Object.assign(f.strategy, { directFirst: true, candidates: 1, maxRounds: 1, maxAgentSteps: 2,
+      reviewPacket: true, reviewChecks: ["receipt"] });
+    const historical = pass ? "Previous receipt overflowed for attempt 41" : "Previous receipt passed for attempt 41";
+    f.input.objective = historical;
+    f.input.acceptance[0].text = "The receipt must fit within the limit.";
+    f.input.checks = [command("receipt", pass ? "console.log('attempt 42 fits')" : "process.exit(1)")];
+    const result = await f.run();
+    assert.ok(f.metadata.get("r1-1-batch-1").brief.includes(historical));
+    const review = f.metadata.get("r1-1-review");
+    if (!pass) {
+      assert.equal(result.result, "exhausted");
+      assert.equal(review, undefined);
+      assert.match(f.record(1).decisions[0].reason, /receipt \(exit 1\)/);
+      continue;
+    }
+    assert.equal(result.result, "review");
+    assert.ok(!review.brief.includes(historical));
+    const checked = f.journal.get("r1-1-check").value;
+    for (const marker of [f.input.acceptance[0].text, runId, "r1-1-check", f.input.base, result.review.record.commit,
+      checked.bindingSha256, checked.checks[0].stdoutSha256, "attempt 42 fits"]) assert.ok(review.brief.includes(marker), marker);
+  }
+});
+
 test("a complete large packet reaches one independent reviewer through the last changed test and replays", async t => {
   const f = await fixture(t);
   Object.assign(f.strategy, { directFirst: true, candidates: 1, maxAgentSteps: 2, reviewPacket: true, reviewChecks: ["public"] });
