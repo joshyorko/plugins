@@ -162,6 +162,23 @@ test("a missing review step cannot reopen a durable failed checkpoint", t => {
   assert.equal(f.git("for-each-ref", staged), "");
 });
 
+for (const lost of [writer, reviewer]) {
+  test("a sealed round cannot redispatch a missing " + lost + " even if its charge is lost", t => {
+    const f = fixture(t);
+    f.boot("after:r1-checkpoint", "failed");
+    const state = new Map<string, string>(JSON.parse(String(f.db.prepare("SELECT store FROM workflow_runs").get()!.store)));
+    const key = "luna-factory/v3/" + id + "/rounds/1";
+    const round = JSON.parse(state.get(key)!);
+    round.charges = round.charges.filter((charge: { step: string }) => charge.step !== lost);
+    state.set(key, JSON.stringify(round));
+    f.db.prepare("UPDATE workflow_runs SET store=?").run(JSON.stringify([...state]));
+    f.db.prepare("DELETE FROM workflow_steps WHERE name=?").run(lost);
+    assert.equal(f.boot().result, "blocked");
+    assert.deepEqual(f.calls(), [writer, reviewer]);
+    assert.equal(f.git("for-each-ref", staged), "");
+  });
+}
+
 test("a stale legacy cursor cannot make the same failed review billable again", t => {
   const f = fixture(t);
   f.boot("after:r1-checkpoint", "failed");

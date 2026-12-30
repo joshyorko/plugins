@@ -16,6 +16,8 @@ export async function replayV3(reply: (name: string, args: any) => unknown, usag
   const calls: string[] = [];
   const metadata = new Map<string, any>();
   const registrations = new Map<string, any>();
+  const missing = new Error("Missing agent result in a checkpointed round.");
+  let owner: string | undefined;
   const effects = {
     fn: (f: Function) => f, gen: (f: Function) => f(),
     tryPromise: ({ try: op }: any) => (function* () { return yield op(); })(),
@@ -34,6 +36,8 @@ export async function replayV3(reply: (name: string, args: any) => unknown, usag
   step.try = (name: string, schema: unknown, body: Generator) => step(name, schema, body, true);
   const agent = { *try(name: string, args: any) {
     if (journal.has(name)) return journal.get(name);
+    const round = name.slice(1, name.indexOf("-"));
+    if (store.has(`luna-factory/v3/${owner}/rounds/${round}`)) throw missing;
     calls.push(name);
     metadata.set(name, args);
     const value = yield reply(name, args);
@@ -62,9 +66,16 @@ export async function replayV3(reply: (name: string, args: any) => unknown, usag
   await import("../workflows/luna-factory-v2.ts?fixture=" + ++sequence);
   if (!registrations.has("luna-factory/2")) throw Error("V2 registration missing.");
   const run = async (input: any, strategy: unknown, runId: string) => {
+    owner ??= runId;
+    if (owner !== runId) return { result: "blocked", reason: "Replay belongs to a different run." };
     const reason = await inspectJournal(input, strategy, runId, store, journal);
     if (reason) return { result: "blocked", reason };
-    return drive(registrations.get("luna-factory-v3/3")({ input, strategy }, { id: runId }));
+    try {
+      return await drive(registrations.get("luna-factory-v3/3")({ input, strategy }, { id: runId }));
+    } catch (error) {
+      if (error !== missing) throw error;
+      return { result: "blocked", reason: missing.message };
+    }
   };
   return { run, store, journal, calls, metadata };
 }

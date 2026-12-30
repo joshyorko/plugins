@@ -9,6 +9,7 @@ Run `node --test plugins/luna-factory-t3/tests/*.test.ts` from the repository ro
 | Keep cleanup within the disposable checkout | `workflows/v2/checks.ts` and the offline sibling case in `tests/checks.test.ts` |
 | Reject dropped, repeated or incompatible tasks | `eval/eval.ts` and `tests/eval.test.ts` |
 | Compare measured outcomes on a fixed suite and prevent conflicting successors | `eval/league.ts`, `tests/league.test.ts` and the verify-luna-promotion skill |
+| Never dispatch a missing agent in a checkpointed round, even if its charge is gone | `eval/replay.ts#replayV3` and the sealed-round cases in `tests/recovery.test.ts` |
 | Recover only missing work and preserve a recorded reviewer failure | `eval/replay.ts#inspectJournal`, the V3 staging step and `tests/recovery.test.ts` |
 
 Keep raw history, meter exports and holdout material outside version control. A benchmark win does not authorize retention, publication or a live routing change.
