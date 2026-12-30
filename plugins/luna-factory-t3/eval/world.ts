@@ -9,7 +9,8 @@ import { sha256, stableJson } from "../workflows/v2/git.ts";
 
 export const workload = ["feature", "defect", "delete"] as const;
 export const controls = ["repair", "scope", "veto", "unknown", "satisfied", "conflict", "empty-budget"] as const;
-export type Scenario = typeof workload[number] | typeof controls[number];
+export const adversarial = ["explicitPlanner", "explicitOptOut", "stale", "mixedScope", "noReview", "stopped"] as const;
+export type Scenario = typeof workload[number] | typeof controls[number] | typeof adversarial[number];
 
 function fixture(kind: Scenario, seed: number) {
   const price = 101 + seed % 900;
@@ -73,7 +74,8 @@ export async function exercise(kind: Scenario, seed: number) {
       ...(["satisfied", "conflict"].includes(kind) ? { mode: "performance",
         metric: { check: checkOf("latency", "console.log(2)"), target: 2, direction: "min", minimumGain: 1 } } : {}),
       ...(kind === "empty-budget" ? { maxAgentSteps: 0 } : {}),
-      ...(kind === "repair" ? { planner: route } : {}),
+      ...(kind === "repair" || kind === "explicitPlanner" ? { planner: route } : {}),
+      ...(kind === "explicitOptOut" ? { directFirst: false } : {}),
     };
     const observed: string[] = [];
     const replay = await replayV3((name, args) => {
@@ -92,7 +94,9 @@ export async function exercise(kind: Scenario, seed: number) {
       if (name.endsWith("-review")) {
         assert.equal(args.runtimeMode, "approval-required");
         assert.equal(replay.journal.get(name.replace(/review$/, "check")).value.status, "pass");
-        return { head, criteria: [{ id: "A1", status: kind === "veto" ? "fail" : "pass", evidence: goal }] };
+        if (kind === "noReview") return null;
+        return { head: kind === "stale" ? base : head,
+          criteria: [{ id: "A1", status: kind === "veto" ? "fail" : "pass", evidence: goal }] };
       }
       assert.match(name, /^r\d+-\d+-batch-1$/);
       assert.equal(args.runtimeMode, "auto");
@@ -110,9 +114,11 @@ export async function exercise(kind: Scenario, seed: number) {
         const blob = execFileSync("git", ["-C", project, "hash-object", "-w", "--stdin"],
           { input: change, encoding: "utf8" }).trim();
         index("update-index", "--cacheinfo", "100644," + blob + "," + file);
+        if (kind === "mixedScope") index("update-index", "--cacheinfo", "100644," + blob + ",active.mjs");
       }
       return { status: "proposed", commit: git("commit-tree", index("write-tree"), "-p", head, "-m", "Proposal") };
     });
+    if (kind === "stopped") replay.store.set("luna-factory/v3/" + runId + "/stop-after-round", true);
     const result = await replay.run(input, strategy, runId);
     const count = observed.length;
     assert.deepEqual(await replay.run(input, strategy, runId), result);
@@ -124,7 +130,7 @@ export async function exercise(kind: Scenario, seed: number) {
     const steps = [...replay.store.entries()].filter(([key]) => key.includes("/rounds/"))
       .flatMap(([, row]) => JSON.parse(row).charges.map((charge: {step: string}) => charge.step));
     assert.deepEqual(steps.sort(), [...observed].sort());
-    if (workload.includes(kind as typeof workload[number]) || kind === "repair") {
+    if ([...workload, "repair", "explicitPlanner", "explicitOptOut"].includes(kind)) {
       assert.equal(result.result, "review");
       assert.ok(isReview(result.review.record));
       assert.equal(staged, result.review.record.commit);
@@ -136,12 +142,18 @@ export async function exercise(kind: Scenario, seed: number) {
       assert.equal(review.length, 1);
       assert.equal(replay.metadata.get(review[0]).workspace.baseRef, staged);
       if (kind === "repair") assert.ok(observed.includes("r2-plan"));
+      if (kind === "explicitPlanner" || kind === "explicitOptOut") assert.ok(observed.includes("r1-plan"));
+      assert.ok(observed.some(name => name.endsWith("-batch-1")));
     } else {
       assert.equal(staged, "");
-      assert.equal(result.result, kind === "satisfied" ? "already-at-target" :
+      assert.equal(result.result, kind === "stopped" ? "stopped" : kind === "satisfied" ? "already-at-target" :
         kind === "veto" || kind === "empty-budget" ? "exhausted" : "blocked");
-      if (["satisfied", "conflict", "empty-budget"].includes(kind)) assert.equal(count, 0);
-      if (kind === "veto") assert.ok(observed.some(name => name.endsWith("-review")));
+      if (["satisfied", "conflict", "empty-budget", "stopped"].includes(kind)) assert.equal(count, 0);
+      if (["veto", "stale", "noReview"].includes(kind)) assert.ok(observed.some(name => name.endsWith("-review")));
+      if (["scope", "mixedScope", "unknown"].includes(kind)) {
+        assert.ok(observed.some(name => name.endsWith("-batch-1")));
+        assert.ok(!observed.some(name => name.endsWith("-review")));
+      }
     }
     const bytes = [...replay.metadata.values()].reduce((n, args) => n + Buffer.byteLength(args.brief), 0);
     return { kind, seed, steps: count, briefBytes: bytes, observed, outcome: result.result,
