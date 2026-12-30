@@ -153,7 +153,7 @@ async function repositoryProofs(input: RepositoryInput, commit: string, predicat
   ];
 }
 
-export async function revalidateSubject(
+export async function reproveSubject(
   input: RepositoryInput & { sourceRef: string }, subject: Extract<CandidateCheck, { status: "pass" }> & { paths: readonly string[] },
   predicates: readonly PredicateSpec[],
 ) {
@@ -166,8 +166,14 @@ export async function revalidateSubject(
   requireCondition(JSON.stringify(edits.map(edit => edit.path).sort()) === JSON.stringify(subject.paths),
     "Reviewed paths changed.");
   const proofs = await repositoryProofs(input, subject.commit, predicates);
-  requireCondition(proofs.length === subject.proofs.length && proofs.every((proof, i) =>
-    proof.status === "pass" && proof.bindingSha256 === subject.proofs[i]), "Verified Git proof changed.");
+  requireCondition(proofs.every(proof => proof.status === "pass"), "Verified Git proof changed.");
+  return { ...subject, proofs: proofs.map(proof => proof.bindingSha256) };
+}
+
+export async function revalidateSubject(...args: Parameters<typeof reproveSubject>) {
+  const { proofs } = await reproveSubject(...args);
+  requireCondition(proofs.length === args[1].proofs.length && proofs.every((proof, i) =>
+    proof === args[1].proofs[i]), "Verified Git proof changed.");
 }
 
 export async function finishRepository(

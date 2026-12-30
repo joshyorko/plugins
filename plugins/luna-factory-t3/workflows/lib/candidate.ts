@@ -66,7 +66,7 @@ export async function pinCandidateProgress(project: string, runId: string, check
 }
 
 export async function stageReview(file: ReviewSubject & ReviewScope, runId: string,
-  checked: Extract<CandidateCheck, { status: "pass" }>, checkpoint?: string) {
+  checked: Extract<CandidateCheck, { status: "pass" }>, checkpoint?: string, disputedOwner?: string) {
   const { project, sourceRef, base, generation, authority } = file;
   const scope = { paths: file.paths, verification: file.verification };
   const record = {
@@ -81,8 +81,12 @@ export async function stageReview(file: ReviewSubject & ReviewScope, runId: stri
     requireCondition(/^r[1-9][0-9]*-[12]-verify$/.test(checkpoint), "Invalid review checkpoint.");
     pins.set(`${refs.progress}/${checkpoint}`, checked.commit);
   }
+  const original = disputedOwner && reviewRefs(disputedOwner);
   const update = (operation: "create" | "verify") => transaction(project, [
     `verify ${sourceRef} ${base}`, `verify ${refs.discarded} ${"0".repeat(base.length)}`,
+    ...(original ? [`verify ${original.progress}/r1-1-verify ${checked.commit}`,
+      ...[original.review, original.staged, original.receipt, original.discarded, original.branch]
+        .map(ref => `verify ${ref} ${"0".repeat(base.length)}`)] : []),
     `${operation} ${refs.review} ${id}`, `${operation} ${refs.staged} ${checked.commit}`,
     ...(operation === "create" ? [...pins].map(([ref, oid]) => `delete ${ref} ${oid}`) : []),
   ]);
