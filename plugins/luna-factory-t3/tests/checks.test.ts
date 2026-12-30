@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -34,6 +34,18 @@ async function repoFixture(t: TestContext) {
   const commit = git(repo, "rev-parse", "HEAD");
   return { repo, commit };
 }
+
+test("cleanup preserves a sibling worktree that is temporarily offline", async t => {
+  const { repo, commit } = await repoFixture(t);
+  const sibling = join(repo, ".git", "sibling");
+  git(repo, "worktree", "add", "-q", "--detach", sibling, commit);
+  await rename(sibling, sibling + ".offline");
+  const receipt = await runApprovedChecks(repo, commit, [{ id: "pass", argv: [process.execPath, "pass.test.mjs"] }]);
+  assert.equal(receipt.status, "pass");
+  await rename(sibling + ".offline", sibling);
+  assert.equal(git(sibling, "rev-parse", "HEAD"), commit);
+  assert.equal(git(repo, "worktree", "list", "--porcelain").split("worktree ").length - 1, 2);
+});
 
 function worktreeCount(repo: string): number {
   return git(repo, "worktree", "list", "--porcelain")

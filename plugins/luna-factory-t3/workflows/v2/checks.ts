@@ -96,6 +96,5 @@ export async function runApprovedChecks(
   } finally {
     await runGit(repo, ["worktree", "remove", "--force", worktree], { timeoutMs: 15_000 }).catch(() => undefined);
     await rm(scratch, { recursive: true, force: true });
-    await runGit(repo, ["worktree", "prune"], { timeoutMs: 15_000 }).catch(() => undefined);
   }
 }
