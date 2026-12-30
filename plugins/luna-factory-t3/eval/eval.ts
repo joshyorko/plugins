@@ -63,7 +63,7 @@ function optionalNumber(flags: Record<string, string>, name: string): number | n
   return parsed;
 }
 
-function loadTask(raw: unknown, taskId: string): EvalTask {
+export function loadTask(raw: unknown, taskId: string): EvalTask {
   const list = Array.isArray(raw) ? raw : (raw && typeof raw === "object" && "tasks" in raw && Array.isArray(raw.tasks)) ? raw.tasks : [raw];
   const matches = list.filter((item): item is EvalTask => typeof item === "object" && item !== null && (item as EvalTask).id === taskId);
   if (matches.length === 0) throw new Error(`Task ${JSON.stringify(taskId)} not found in manifest.`);
@@ -118,6 +118,9 @@ export async function scoreTask(flags: Record<string, string>): Promise<EvalRow>
 
   const publicResult = await runApprovedChecks(repo, candidateSha, task.checks, { timeoutMs });
   const holdoutResult = await runApprovedChecks(repo, candidateSha, task.holdoutChecks, { timeoutMs });
+  if (publicResult.status === "unknown" || holdoutResult.status === "unknown") {
+    throw Error("Unresolved public or holdout check. Do not rank an infrastructure failure.");
+  }
 
   const row: EvalRow = {
     taskId: task.id,
@@ -141,6 +144,10 @@ export async function scoreTask(flags: Record<string, string>): Promise<EvalRow>
   await mkdir(dirname(outPath), { recursive: true });
   await appendFile(outPath, JSON.stringify(row) + "\n", "utf8");
   return row;
+}
+
+export function verified(r: EvalRow) {
+  return r.ancestryOk && r.scopeClean && r.diffCheckOk && r.passedPublic && r.passedHoldout;
 }
 
 function parseEvalRow(value: unknown, filePath: string): EvalRow {
@@ -211,7 +218,6 @@ export async function compareRuns(baselinePath: string, candidatePath: string): 
   const baseArm = baseRows[0].arm;
   const candArm = candRows[0].arm;
   const count = (rows: readonly EvalRow[], pred: (r: EvalRow) => boolean) => `${rows.filter(pred).length}/${n}`;
-  const verified = (r: EvalRow) => r.ancestryOk && r.scopeClean && r.diffCheckOk && r.passedPublic && r.passedHoldout;
   const fmtSec = (v: number | null) => v === null ? "unknown" : `${Number(v.toFixed(2))}s`;
   const fmtInt = (v: number | null) => v === null ? "unknown" : String(Math.round(v));
   const fmtUsd = (v: number | null) => v === null ? "unknown" : `$${v.toFixed(4)}`;
