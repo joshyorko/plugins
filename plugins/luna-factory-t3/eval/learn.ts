@@ -115,7 +115,9 @@ export async function learn(directory: string) {
         if (planning) opportunities.set(task.id, planning);
       }
       event.attempts.push({ runId, slot: job.slot, ...observed });
-      for (const step of observed.steps) meter.charges.push({ runId, step, model: job.model, microUsd: 1000 });
+      for (const step of observed.steps) meter.charges.push({
+        slot: job.slot, runId, candidate: observed.candidate, step, model: job.model, microUsd: 1000,
+      });
     }
     const receipt = await compete(league, event, meter);
     if (receipt.next.model === change) direct.add(change);

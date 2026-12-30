@@ -14,7 +14,7 @@ type Manifest = {
 };
 type Assignment = { slot: string; task: string; model: string; trial: number };
 type Attempt = { slot: string; runId: string; candidate: string | null; steps: string[] };
-type Charge = { runId: string; step: string; model: string; microUsd: number | null };
+type Charge = { runId: string; slot: string; candidate: string | null; step: string; model: string; microUsd: number | null };
 type Event = { parent: string; model: string; attempts: Attempt[] };
 type Meter = { parent: string; pricing: Manifest["pricing"]; charges: Charge[] };
 type Receipt = {
@@ -52,8 +52,10 @@ async function fingerprint(manifest: Manifest) {
       }
     }
   }
-  return digest({ manifest, oracles, verifier: await Promise.all(["league.ts", "eval.ts", "promotion.ts"]
-    .map(async name => sha256(await readFile(join(import.meta.dirname, name))))) });
+  const sources = ["league.ts", "eval.ts", "promotion.ts", "../workflows/v3/engine.ts",
+    ...["git", "checks", "proof", "repository", "candidate", "convergence"].map(name => "../workflows/v2/" + name + ".ts")];
+  const verifier = await Promise.all(sources.map(async name => sha256(await readFile(join(import.meta.dirname, name)))));
+  return digest({ manifest, oracles, verifier, node: process.version });
 }
 
 export async function freeze(directory: string, manifest: Manifest, model: string) {
@@ -102,7 +104,10 @@ async function current(directory: string) {
         !Number.isSafeInteger(spentMicroUsd + arm.microUsd) ? null : spentMicroUsd + arm.microUsd;
     }
     history.set(record.event, record);
-    for (const run of record.runs) runs.add(run);
+    for (const run of record.runs) {
+      requireCondition(!runs.has(run), "Run charged more than once in history.");
+      runs.add(run);
+    }
     for (const id of record.failures) failures.add(id);
     parent = sha256(data);
     subject = record.next;
@@ -138,7 +143,11 @@ async function grade(task: EvalTask, sha: string | null, model: string, scratch:
   const paths = (await gitBuffer(task.repo, ["diff", "--name-only", "-z", "--no-renames", task.baseSha, sha]))
     .toString("utf8").split("\0").filter(Boolean);
   requireCondition(paths.length > 0 && paths.every(p => task.authorizedWritePaths.includes(p)) &&
-    await gitLine(task.repo, ["merge-base", task.baseSha, sha]) === task.baseSha, "Unrelated or out-of-scope candidate.");
+    await gitLine(task.repo, ["rev-list", "--parents", "-n1", sha]) === sha + " " + task.baseSha,
+  "Expected one in-scope receiver commit with the exact base as its sole parent.");
+  const entries = await gitBuffer(task.repo, ["ls-tree", "-z", sha, "--", ...paths]);
+  requireCondition(entries.toString("utf8").split("\0").filter(Boolean).every(entry => /^100(644|755) blob /.test(entry)),
+    "Only regular files can be submitted.");
   const row = await scoreTask({ manifest: join(scratch, "tasks.json"), task: task.id, candidate: sha,
     arm: model, out: join(scratch, "proof.jsonl") });
   return { verified: verified(row), proof: digest(row) };
@@ -172,7 +181,8 @@ export async function compete(directory: string, event: Event, meter: Meter) {
     for (const step of a.steps) {
       const id = stableJson([a.runId, step]);
       const measured = charges.get(id);
-      requireCondition(measured && measured.model === job.model, "Missing, duplicate or misattributed observer step.");
+      requireCondition(measured && measured.model === job.model && measured.slot === job.slot &&
+        measured.candidate === a.candidate, "Missing, duplicate or misattributed observer step.");
       charges.delete(id);
       microUsd = microUsd === null || measured.microUsd === null ? null : microUsd + measured.microUsd;
     }

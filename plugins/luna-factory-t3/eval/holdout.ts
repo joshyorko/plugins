@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
+import { randomInt } from "node:crypto";
 import { copyFile, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -14,6 +15,23 @@ const allowed = ["workflows/luna-factory-v2.ts", "workflows/v3/engine.ts"];
 const cases = [...workload, ...controls, ...adversarial];
 const fixtures = ["eval/replay.ts", "eval/world.ts"];
 type Row = { kind: Scenario; seed: number; steps: number; briefBytes: number; outcome: string; contract: string };
+
+async function verifierDigest() {
+  return sha256(stableJson(await Promise.all(["holdout.ts", "world.ts", "replay.ts"]
+    .map(file => readFile(join(import.meta.dirname, file), "utf8")))));
+}
+
+export async function freezeTrials(project: string, path: string) {
+  const root = await realpath(project);
+  assert.equal(await gitLine(root, ["rev-parse", "--show-toplevel"]), root);
+  assert.equal(await gitLine(root, ["status", "--porcelain"]), "");
+  const base = await gitLine(root, ["rev-parse", "HEAD"]);
+  const seeds = new Set<number>();
+  while (seeds.size < 5) seeds.add(randomInt(1000, 100_000_000));
+  const data = stableJson({ base, cases, seeds: [...seeds], verifier: await verifierDigest() }) + "\n";
+  await writeFile(path, data, { flag: "wx", mode: 0o600 });
+  return sha256(data);
+}
 
 async function prepareArm(project: string, head: string, folder: string) {
   const paths = (await gitLine(project, ["ls-tree", "-r", "--name-only", head, "--", pkg + "/workflows"]))
@@ -76,8 +94,7 @@ export async function holdout(project: string, run: string, id: string, base: st
       trials.push({ seed, before: measured(a), after: measured(b), baseline: a, challenger: b });
     }
     await binding();
-    const verifier = sha256(stableJson(await Promise.all(["holdout.ts", "world.ts", "replay.ts"]
-      .map(file => readFile(join(import.meta.dirname, file), "utf8")))));
+    const verifier = await verifierDigest();
     return { run, id, base, head, verifier, trials, costsUsd: null, controls: cases.length - workload.length,
       improved: trials.every(pair => pair.after < pair.before) };
   } finally {
@@ -87,9 +104,14 @@ export async function holdout(project: string, run: string, id: string, base: st
 
 if (import.meta.main) {
   const [, , project, run, review, contract] = process.argv;
-  const frozen = JSON.parse(await readFile(contract, "utf8"));
-  assert.deepEqual(frozen.cases, cases);
-  const result = await holdout(project, run, review, frozen.base, frozen.seeds);
-  console.log(JSON.stringify(result));
-  if (!result.improved) process.exitCode = 1;
+  if (project === "freeze") {
+    console.log(await freezeTrials(run, review));
+  } else {
+    const frozen = JSON.parse(await readFile(contract, "utf8"));
+    assert.deepEqual(frozen.cases, cases);
+    assert.equal(frozen.verifier, await verifierDigest(), "Evaluator changed after freeze.");
+    const result = await holdout(project, run, review, frozen.base, frozen.seeds);
+    console.log(JSON.stringify(result));
+    if (!result.improved) process.exitCode = 1;
+  }
 }
