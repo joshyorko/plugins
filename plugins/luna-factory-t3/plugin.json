@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "luna-factory-t3",
-  "version": "0.1.0",
+  "version": "3.2.0",
   "description": "Luna Factory's canonical orchestration policy on T3 Code's native durable workflows.",
   "author": {
     "name": "Josh Yorko",
@@ -10,5 +10,10 @@
   "homepage": "https://github.com/joshyorko/plugins",
   "repository": "https://github.com/joshyorko/plugins",
   "license": "MIT",
-  "keywords": ["luna", "t3-code", "orchestration", "verification"]
+  "keywords": [
+    "luna",
+    "t3-code",
+    "orchestration",
+    "verification"
+  ]
 }

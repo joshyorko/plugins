@@ -4,9 +4,9 @@ import { chmod, mkdir, mkdtemp, realpath, rm, symlink, unlink, writeFile } from 
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
-import { decideReview, stageReview } from "../workflows/v2/candidate.ts";
-import { isLiteralPath, sha256 } from "../workflows/v2/git.ts";
-import { finishRepository, freezeRepository, planBatches, receiveBatch } from "../workflows/v2/repository.ts";
+import { decideReview, stageReview } from "../workflows/lib/candidate.ts";
+import { isLiteralPath, sha256 } from "../workflows/lib/git.ts";
+import { finishRepository, freezeRepository, planBatches, preparedCommit, receiveBatch } from "../workflows/lib/repository.ts";
 
 const path = "docs/notice.txt";
 const original = "Action may be required.\n";
@@ -37,6 +37,20 @@ async function fixture(t: TestContext, contents: string | Buffer = original, fil
   const predicate = { id: "notice-exact", criterion: "A1", kind: "git.file-sha256", path: file, sha256: sha256(expected) };
   return { repo, base, authority, predicate };
 }
+
+test("receiver commits only scoped edits without the writer staging or committing", async t => {
+  const { repo, base, authority } = await fixture(t);
+  const tree = join(repo, ".git", "writer");
+  git(repo, "worktree", "add", "--detach", tree, base);
+  await writeFile(join(tree, path), expected);
+  const proposal = await preparedCommit(authority, base, tree, [path]);
+  const accepted = await receiveBatch(authority, base, proposal, [path], runId, "r1-1-batch-1");
+  assert.equal(git(repo, "show", accepted + ":" + path), expected.trim());
+  assert.equal(git(tree, "rev-parse", "HEAD"), base);
+  assert.equal(git(tree, "diff", "--cached", "--name-only"), "");
+  await writeFile(join(tree, "other.txt"), "outside");
+  await assert.rejects(preparedCommit(authority, base, tree, [path]), /unauthorized/);
+});
 
 async function commitInWorktree(
   t: TestContext,

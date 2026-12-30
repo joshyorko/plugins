@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { appendFile, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { appendFile, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
@@ -13,7 +13,7 @@ async function scratch(t: TestContext) {
   return join(root, "universe");
 }
 
-test("real V3 receivers reject a public-only shortcut, then advance one measured change per generation", async t => {
+test("real T3 receivers reject a public-only shortcut, then advance one measured change per generation", async t => {
   const dir = await scratch(t);
   const { decisions, billedUsd } = await learn(dir);
   assert.equal(billedUsd, null);
@@ -33,6 +33,8 @@ test("real V3 receivers reject a public-only shortcut, then advance one measured
   const state = JSON.parse(execFileSync(process.execPath, [cli, "status", join(dir, "league")], { encoding: "utf8" }));
   assert.equal(state.spentMicroUsd, 60_000);
   assert.equal(state.events, 4);
+  const metadata = await readdir(join(dir, "source", ".git"));
+  assert.deepEqual(metadata.filter(name => /^[a-f0-9]{32}(\.lock)?$/.test(name)), []);
   assert.equal(execFileSync("git", ["-C", join(dir, "source"), "status", "--porcelain"], { encoding: "utf8" }), "");
 });
 

@@ -77,3 +77,4 @@ htmlcov/
 devdata/work-items-out/
 benchmarks/
 .fizzy.yaml
+!plugins/luna-factory-t3/workflows/lib/

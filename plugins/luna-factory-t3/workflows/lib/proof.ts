@@ -1,10 +1,10 @@
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir } from "node:fs/promises";
+import { withScratch } from "./scratch.ts";
 import { isAbsolute, join } from "node:path";
 import { digestPattern, idPattern, isLiteralPath, objectId, runGit, sha256, stableJson, type GitResult } from "./git.ts";
 
-const FORMAT = "luna-factory-proof/v2";
-const PRODUCER = "luna-factory-t3/workflows/v2/proof.ts";
+const FORMAT = "luna-factory-t3/proof";
+const PRODUCER = "luna-factory-t3/workflows/lib/proof.ts";
 const MAX_PREDICATES = 8;
 const criterionPattern = /^A[1-9][0-9]*$/;
 const operationPattern = /^[a-zA-Z0-9][a-zA-Z0-9:._/-]{0,127}$/;
@@ -111,8 +111,7 @@ async function executeDiffCheck(repo: string, subject: GitSubject, baseCommit: s
   const directory = gitDir.stdout.toString("utf8").replace(/\r?\n$/, "");
   const artifacts = [...base.artifacts, artifact("git.rev-parse.git-dir", gitDir)];
   if (gitDir.exitCode !== 0 || !isAbsolute(directory)) return { passed: null, fingerprint, artifacts, reason: "diff-check-git-directory-unavailable" };
-  const scratch = await mkdtemp(join(tmpdir(), "luna-factory-attributes-"));
-  try {
+  return withScratch("attributes", async ({ path: scratch }) => {
     const worktree = join(scratch, "worktree");
     const index = join(scratch, "index");
     await mkdir(worktree);
@@ -126,9 +125,7 @@ async function executeDiffCheck(repo: string, subject: GitSubject, baseCommit: s
     artifacts.push(artifact("git.diff.check", diff));
     const passed = diff.exitCode === 0 ? true : diff.exitCode === 2 ? false : null;
     return { passed, fingerprint, artifacts, ...(passed === true ? {} : { reason: passed === false ? "git-diff-check-failed" : "diff-check-incomplete" }) };
-  } finally {
-    await rm(scratch, { recursive: true, force: true });
-  }
+  });
 }
 
 async function executeFileSha256(repo: string, subject: GitSubject, path: string, expectedSha256: string) {

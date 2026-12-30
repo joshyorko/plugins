@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { decide, publish, successor, type Result } from "../eval/promotion.ts";
-import { sha256 } from "../workflows/v2/git.ts";
+import { sha256 } from "../workflows/lib/git.ts";
 
 const base = { suite: sha256("fixture"), generation: 1, model: "initial" };
 const row = (id: string, verified: boolean, microUsd: number | null): Result =>

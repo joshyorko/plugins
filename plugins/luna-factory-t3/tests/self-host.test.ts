@@ -6,8 +6,8 @@ import { join, resolve } from "node:path";
 import test from "node:test";
 import { prepare } from "../eval/self-host.ts";
 import { freezeTrials } from "../eval/holdout.ts";
-import { runApprovedChecks } from "../workflows/v2/checks.ts";
-import { completeOutput, measurement } from "../workflows/v3/engine.ts";
+import { runApprovedChecks } from "../workflows/lib/checks.ts";
+import { completeOutput, measurement } from "../workflows/lib/engine.ts";
 import { exercise, workload } from "../eval/world.ts";
 
 test("the three verified jobs still require exactly six direct dispatches including replay", async () => {
@@ -15,6 +15,10 @@ test("the three verified jobs still require exactly six direct dispatches includ
     const result = await exercise(kind, 151, true);
     assert.deepEqual(result.observed, ["r1-1-batch-1", "r1-1-review"]);
     assert.equal(result.outcome, "review");
+    const automatic = await exercise(kind, 151);
+    assert.deepEqual(automatic.observed, result.observed, kind);
+    assert.equal(automatic.contract, result.contract);
+    assert.equal(automatic.outcome, result.outcome);
   }
 });
 

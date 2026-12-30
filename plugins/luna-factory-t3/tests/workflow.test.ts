@@ -4,14 +4,14 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
-import { charge, measurement, total, validatePlan } from "../workflows/v3/engine.ts";
-import { runApprovedChecks } from "../workflows/v2/checks.ts";
-import { isReview } from "../workflows/v2/candidate.ts";
-import { sha256 } from "../workflows/v2/git.ts";
-import { replayV3 } from "../eval/replay.ts";
+import { charge, measurement, total, validatePlan } from "../workflows/lib/engine.ts";
+import { runApprovedChecks } from "../workflows/lib/checks.ts";
+import { isReview } from "../workflows/lib/candidate.ts";
+import { sha256 } from "../workflows/lib/git.ts";
+import { replayFactory } from "../eval/replay.ts";
 
 const runId = "7".repeat(32);
-const prefix = "luna-factory/v3/" + runId;
+const prefix = "luna-factory-t3/" + runId;
 const model = (name: string) => ({ instanceId: "test", model: name, effort: "high" });
 const command = (id: string, js: string) => ({ id, argv: [process.execPath, "-e", js] });
 const read = "Number(require('fs').readFileSync('value','utf8'))";
@@ -50,7 +50,7 @@ async function fixture(t: TestContext) {
   const strategy: any = { mode: "feature", maxRounds: 2, candidates: 2, planner: [model("plan")], reviewer: [model("judge")] };
   const changes: Record<string, string> = { "r1-1-batch-1": "9", "r1-2-batch-1": "8", "r2-1-batch-1": "7", "r2-2-batch-1": "6" };
   const hooks: Record<string, (args: any) => any> = {};
-  const { store, journal, calls, metadata, run: replay } = await replayV3((name, args) => {
+  const { store, journal, calls, metadata, resume, run: replay } = await replayFactory((name, args) => {
     const head = args.workspace.baseRef;
     return hooks[name] ? hooks[name](args) : name.endsWith("-plan")
       ? { diagnosis: "Inspect feedback", approaches: Array.from({ length: strategy.candidates }, (_, i) => ({
@@ -61,7 +61,7 @@ async function fixture(t: TestContext) {
   }, { tokens: 11, costUsd: 0.25 });
   const run = () => replay(input, strategy, runId);
   const record = (index: number) => JSON.parse(store.get(prefix + "/rounds/" + index));
-  return { run, git, calls, changes, input, strategy, store, journal, metadata, record, hooks, proposal };
+  return { run, resume, git, calls, changes, input, strategy, store, journal, metadata, record, hooks, proposal };
 }
 
 test("performance ranking, adaptive planning, escalation, isolated proofs and durable replay", async t => {
@@ -82,6 +82,13 @@ test("performance ranking, adaptive planning, escalation, isolated proofs and du
   assert.equal(f.metadata.get("r1-1-review").runtimeMode, "approval-required");
   assert.equal(f.metadata.get("r2-plan").model.model, "plan");
   assert.match(f.metadata.get("r2-plan").brief, /candidate|verified/);
+  for (const args of f.metadata.values()) {
+    assert.equal(args.workspace.type, "worktree");
+    assert.equal(args.workspace.startFromOrigin, false);
+    assert.match(args.workspace.baseRef, /^[a-f0-9]{40,64}$/);
+    assert.equal(args.thread, undefined);
+    assert.ok(!args.brief.includes(f.input.project));
+  }
   const calls = f.calls.slice();
   assert.deepEqual(await f.run(), result);
   assert.deepEqual(f.calls, calls);
@@ -98,6 +105,87 @@ test("a deterministic failure skips later work, escalates and retains only an in
   assert.ok(!f.calls.includes("r1-1-review"));
   assert.equal(f.metadata.get("r2-1-batch-1").model.model, "repair");
   assert.equal(f.record(1).decisions[0].status, "rejected");
+});
+
+test("a planner timeout pauses the same objective without a verdict, charge or writer", async t => {
+  const f = await fixture(t);
+  f.input.authorizedWritePaths = Array.from({length: 22}, (_, i) => i ? "item-" + i : "value");
+  f.hooks["r1-plan"] = () => new Error("approval expired");
+  const paused = await f.run();
+  assert.equal(paused.result, "paused");
+  assert.equal(paused.step, "r1-plan");
+  assert.equal(f.store.has(prefix + "/rounds/1"), false);
+  assert.deepEqual([...f.metadata.keys()], ["r1-plan"]);
+  assert.match(f.metadata.get("r1-plan").brief, /Do not run commands/);
+});
+
+test("an approval pause at review preserves the writer and checks until explicit resume", async t => {
+  const f = await fixture(t);
+  Object.assign(f.strategy, { candidates: 1, directFirst: true, reviewPacket: true, maxAgentSteps: 2 });
+  f.hooks["r1-1-review"] = () => new Error("approval expired");
+  assert.equal((await f.run()).result, "paused");
+  assert.equal(f.journal.has("stage-review"), false);
+  assert.equal(f.journal.has("r1-checkpoint"), false);
+  assert.equal((await f.run()).result, "paused");
+  delete f.hooks["r1-1-review"];
+  f.resume();
+  assert.equal((await f.run()).result, "review");
+  for (const key of ["r1-1-batch-1","r1-1-check","stage-review"]) assert.equal(f.calls.filter(s => s === key).length, 1);
+  assert.deepEqual(f.record(1).charges.map(c => c.step), ["r1-1-batch-1","r1-1-review"]);
+});
+
+test("a single scoped job defaults to direct work within two steps and pins the choice on replay", async t => {
+  const f = await fixture(t);
+  delete f.strategy.planner;
+  Object.assign(f.strategy, { candidates: 1, maxAgentSteps: 2 });
+  const result = await f.run();
+  assert.equal(result.result, "review");
+  assert.deepEqual([...f.metadata.keys()], ["r1-1-batch-1", "r1-1-review"]);
+  assert.equal(f.metadata.get("r1-1-review").workspace.baseRef, result.review.record.commit);
+  assert.deepEqual(await f.run(), result);
+  assert.equal(f.record(1).charges.length, 2);
+});
+
+test("a pre-upgrade freeze preserves the planned route and a conflicting route blocks dispatch", async t => {
+  for (const legacy of [true, false]) {
+    const f = await fixture(t);
+    delete f.strategy.planner;
+    f.strategy.candidates = 1;
+    f.store.set(prefix + "/stop-after-round", true);
+    assert.equal((await f.run()).result, "stopped");
+    f.store.delete(prefix + "/stop-after-round");
+    f.journal.delete("before-start");
+    const pin = f.journal.get("freeze").value;
+    assert.equal(pin.directFirst, true);
+    if (legacy) delete pin.directFirst;
+    else pin.directFirst = false;
+    assert.equal((await f.run()).result, legacy ? "review" : "blocked");
+    assert.deepEqual([...f.metadata.keys()], legacy ? ["r1-plan", "r1-1-batch-1", "r1-1-review"] : []);
+  }
+});
+
+test("automatic dispatch preserves planner selection, opt-out and tasks requiring partitioning", async t => {
+  for (const reason of ["planner", "opt-out", "paths", "criteria", "competition"]) {
+    const f = await fixture(t);
+    if (reason !== "planner") delete f.strategy.planner;
+    if (reason === "opt-out") f.strategy.directFirst = false;
+    if (reason === "paths") f.input.authorizedWritePaths.push("second");
+    if (reason === "criteria") f.input.acceptance.push({ id: "A2", text: "Preserve the other value." });
+    if (reason !== "competition") f.strategy.candidates = 1;
+    f.hooks["r1-plan"] = () => null;
+    assert.equal((await f.run()).result, "blocked", reason);
+    assert.deepEqual([...f.metadata.keys()], ["r1-plan"], reason);
+  }
+});
+
+test("invalid reviewer evidence selections consume no steps, even for a direct task", async t => {
+  for (const [reviewPacket, reviewChecks] of [[false, ["test"]], [true, ["test", "test"]], [true, ["absent"]]]) {
+    const f = await fixture(t);
+    Object.assign(f.strategy, { candidates: 1, directFirst: true, reviewPacket, reviewChecks });
+    assert.equal((await f.run()).result, "blocked");
+    assert.deepEqual(f.calls, []);
+    assert.equal(f.metadata.size, 0);
+  }
 });
 
 test("one direct task spends only a writer and independent review, even on replay", async t => {

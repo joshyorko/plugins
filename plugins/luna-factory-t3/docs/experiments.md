@@ -1,6 +1,6 @@
 # Evaluate a factory change
 
-Use Node 24 or later and Git from the repository root. The commands below separate three questions. Can the evaluator detect a regression? Can V3 improve a real workflow? Does an observed release deliver more verified outcomes per dollar?
+Use Node 24 or later and Git from the repository root. The commands below separate three questions. Can the evaluator detect a regression? Can T3 improve a real workflow? Does an observed release deliver more verified outcomes per dollar?
 
 ## Run the offline experiment
 
@@ -14,11 +14,11 @@ node "$lab/league.ts" status "$work/study/league"
 
 The learner generates transaction records with repeated IDs, computes separate expected results and seeds an isolated Git repository. Its three jobs cover rounding, event reconciliation and a file deletion. The first shortcut deliberately passes the public shape check while dropping rows. The external checks must reject it. Next the learner chooses a remaining planning call from observed work, tries a direct route for that family and replays both policies on all jobs.
 
-The runner uses the real V3 workflow, Git receiver, detached checks and review storage. A local adapter supplies scheduler effects, writer changes and reviewer replies. Each observed agent step costs 1,000 synthetic microdollars for this exercise. No provider runs. Costs, prices and simulated model labels do not establish production savings.
+The runner uses the real T3 workflow, Git receiver, detached checks and review storage. A local adapter supplies scheduler effects, writer changes and reviewer replies. Each observed agent step costs 1,000 synthetic microdollars for this exercise. No provider runs. Costs, prices and simulated model labels do not establish production savings.
 
 The [verification driver](../skills/verify-luna-factory-t3/SKILL.md) preserves evidence and cleans up its own fixtures. If you use the commands above, keep the reports you need outside the disposable study before removing it.
 
-## Prepare an isolated V3 competition
+## Prepare an isolated T3 competition
 
 Choose a dedicated, unused path for a project that must stay available until the operator decides on the review. Set `project` to that path. Keep the private evidence directory separate.
 
@@ -28,7 +28,7 @@ git -C "$project" status --short --branch
 (cd "$project" && node verify.mjs && node measure.mjs)
 ```
 
-Preparation copies only committed workflow code, the V3 regression suite and its replay fixtures. It creates a named local branch with no remote. It does not register a project or start a run. Inspect the generated payload, exact base, allowed files and commands before using the installed Luna Factory T3 skill. Select the V3 workflow explicitly. Register only an approved, trusted project with no unexpected setup scripts.
+Preparation copies only committed workflow code, the T3 regression suite and its replay fixtures. It creates a named local branch with no remote. It does not register a project or start a run. Inspect the generated payload, exact base, allowed files and commands before using the installed Luna Factory T3 skill. Select the T3 workflow explicitly. Register only an approved, trusted project with no unexpected setup scripts.
 
 The generated strategy sends one task directly to the writer. It supplies a bounded diff and only the approved controls output to the reviewer. Use an installed host that supports these options. The controlled metric counts agent requests in three replayed jobs. Each successful job needs a writer and a distinct reviewer. The baseline and challenger use identical inputs. Losing, missing and vetoed checks cannot earn credit. The fixed workload is public. Freeze independent challenges outside the project before starting.
 
@@ -40,13 +40,13 @@ Record the freeze digest apart from candidate-writable files. For a native resul
 
 ```sh
 node "$lab/holdout.ts" "$project" "$run" "$review" "$work/freeze.json" > "$work/trials.json"
-t3 workflow store list "luna-factory/v3/$run/rounds/" --json > "$work/rounds.json"
+t3 workflow store list "luna-factory-t3/$run/rounds/" --json > "$work/rounds.json"
 node "$lab/eval.ts" usage --rounds "$work/rounds.json"
 ```
 
 The verifier checks the staged and source refs before and after five alternating paired trials. It reads both programs from Git and supplies the same external fixtures to each arm. It checks an exact verified subject, replay, deletion, retry, stale review, veto, lost writer, mixed ownership, explicit planner choices, a satisfied baseline, conflicting checks, cancellation and an empty budget. Controls earn no credit. A complete gain needs fewer dispatches in every pair and no changed outcome. This is an engineering proxy. Missing usage stays unknown.
 
-For a local T3 journal with the V3 projection tables, use the same Node and Git versions as the original proof. The read-only replay command checks the recorded authority, source, Git proofs and check bindings. It never dispatches native work. The usage export binds agent steps to provider turns without prompts or command text. A missing, partial, retried or ambiguous turn retains an unknown token total. Provider tokens are input plus output. Cached input is already included. Dollar cost remains unknown.
+For a local T3 journal with the T3 projection tables, use the same Node and Git versions as the original proof. The read-only replay command checks the recorded authority, source, Git proofs and check bindings. It never dispatches native work. The usage export binds agent steps to provider turns without prompts or command text. A missing, partial, retried or ambiguous turn retains an unknown token total. Provider tokens are input plus output. Cached input is already included. Dollar cost remains unknown.
 
 ```sh
 node "$lab/replay.ts" "$HOME/.t3/userdata/statev2.sqlite" "$run"
@@ -57,7 +57,7 @@ node "$lab/eval.ts" usage --rounds "$work/rounds.json" --telemetry "$work/usage.
 ## Rehearse a crash without spending inference
 
 ```sh
-node --test plugins/luna-factory-t3/tests/recovery.test.ts plugins/luna-factory-t3/tests/v3.test.ts
+node --test plugins/luna-factory-t3/tests/recovery.test.ts plugins/luna-factory-t3/tests/workflow.test.ts
 ```
 
 The fixture starts a separate Node process for each boot. It kills only those processes. SQLite stands in for the T3 journal and store. The Git transactions and check subprocesses are real. The fixture counts requests independently and reads the Git reflog after recovery.

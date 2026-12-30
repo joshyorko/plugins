@@ -24,7 +24,7 @@ interface ReviewSubject {
   authority: string;
 }
 
-type ReviewScope = { path: string } | { paths: string[]; verification: string };
+type ReviewScope = { paths: string[]; verification: string };
 
 export type Review = ReviewSubject & ReviewScope & {
   runId: string;
@@ -45,7 +45,7 @@ function reviewRefs(runId: string) {
 
 function reviewJSON(review: Review): string {
   const { project, runId, sourceRef, base, generation, authority, commit, tree, proofs } = review;
-  const scope = "path" in review ? { path: review.path } : { paths: review.paths, verification: review.verification };
+  const scope = { paths: review.paths, verification: review.verification };
   return JSON.stringify({ project, runId, sourceRef, base, ...scope, generation, authority, commit, tree, proofs });
 }
 
@@ -68,7 +68,7 @@ export async function pinCandidateProgress(project: string, runId: string, check
 export async function stageReview(file: ReviewSubject & ReviewScope, runId: string,
   checked: Extract<CandidateCheck, { status: "pass" }>, checkpoint?: string) {
   const { project, sourceRef, base, generation, authority } = file;
-  const scope = "path" in file ? { path: file.path } : { paths: file.paths, verification: file.verification };
+  const scope = { paths: file.paths, verification: file.verification };
   const record = {
     project, runId, sourceRef, base, ...scope, generation, authority,
     commit: checked.commit, tree: checked.tree, proofs: checked.proofs,
@@ -98,9 +98,7 @@ export function isReview(value: unknown): value is Review {
   if (typeof value !== "object" || value === null ||
     !("project" in value && "runId" in value && "sourceRef" in value && "base" in value &&
       "generation" in value && "authority" in value && "commit" in value && "tree" in value && "proofs" in value)) return false;
-  const validScope = "path" in value
-    ? typeof value.path === "string" && isLiteralPath(value.path) && !("paths" in value || "verification" in value)
-    : "paths" in value && Array.isArray(value.paths) && value.paths.length > 0 && value.paths.length <= 128 &&
+  const validScope = !("path" in value) && "paths" in value && Array.isArray(value.paths) && value.paths.length > 0 && value.paths.length <= 128 &&
       value.paths.every((path, index, paths) => typeof path === "string" && isLiteralPath(path) &&
         (index === 0 || paths[index - 1] < path)) &&
       "verification" in value && typeof value.verification === "string" && digestPattern.test(value.verification);

@@ -10,7 +10,7 @@ import {
   restoreProofEvidence,
   type PredicateSpec,
   type ProofContract,
-} from "../workflows/v2/proof.ts";
+} from "../workflows/lib/proof.ts";
 
 let scratchRoot: string | undefined;
 const contract: ProofContract = {
@@ -29,7 +29,7 @@ function git(repo: string, ...args: string[]): string {
 }
 
 async function repository(): Promise<{ root: string; base: string; clean: string }> {
-  scratchRoot ??= await mkdtemp(join(process.cwd(), `codex-luna-v2-proof-${new Date().toISOString().slice(0, 10).replaceAll("-", "")}-`));
+  scratchRoot ??= await mkdtemp(join(process.cwd(), `codex-luna-proof-${new Date().toISOString().slice(0, 10).replaceAll("-", "")}-`));
   const root = await mkdtemp(join(scratchRoot, "repo-"));
   git(root, "init", "--quiet", "--initial-branch=main");
   git(root, "config", "user.name", "Luna Fixture");
@@ -94,7 +94,7 @@ test("executes fixed Git predicates and records actual subject, inputs, producer
   assert.match(evidence[0].subject.tree ?? "", /^[0-9a-f]{40,64}$/);
   assert.equal(evidence[0].generation, contract.generation);
   assert.deepEqual(evidence[0].policy, contract.policy);
-  assert.equal(evidence[0].producer, "luna-factory-t3/workflows/v2/proof.ts");
+  assert.equal(evidence[0].producer, "luna-factory-t3/workflows/lib/proof.ts");
   assert.equal(evidence[0].toolchain.git?.startsWith("git version "), true);
   assert.ok(evidence[0].artifacts.some((item) => item.operation === "git.diff.check" && item.exitCode === 0));
   assert.ok(evidence[1].artifacts.some((item) => item.operation === "git.cat-file.blob" && item.exitCode === 0));

@@ -1,9 +1,9 @@
-// One process per boot. Reuse the V3 scheduler adapter, persisting only T3's
+// One process per boot. Reuse the T3 scheduler adapter, persisting only T3's
 // run, step and store state. The parent observes calls independently.
 import { appendFileSync } from "node:fs";
 import { once } from "node:events";
 import { DatabaseSync } from "node:sqlite";
-import { replayV3 } from "../../eval/replay.ts";
+import { replayFactory } from "../../eval/replay.ts";
 
 const [path, cut, review] = process.argv.slice(2);
 const db = new DatabaseSync(path);
@@ -44,7 +44,7 @@ async function boot() {
     kill("after:" + name);
     return Map.prototype.set.call(journal, name, value);
   };
-  const host = await replayV3((name, args) => {
+  const host = await replayFactory((name, args) => {
     kill("admit:" + name);
     const reserved = db.prepare("INSERT OR IGNORE INTO workflow_steps(name) SELECT ? FROM workflow_runs WHERE store=? AND result IS NULL");
     if (!reserved.run(name, previous).changes) throw quiescent;

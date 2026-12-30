@@ -1,6 +1,7 @@
-import { link, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { link, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { digestPattern, requireCondition, sha256, stableJson } from "../workflows/v2/git.ts";
+import { withScratch } from "../workflows/lib/scratch.ts";
+import { digestPattern, requireCondition, sha256, stableJson } from "../workflows/lib/git.ts";
 
 export type Subject = { suite: string; generation: number; model: string };
 export type Result = {
@@ -62,8 +63,7 @@ export async function publish(directory: string, predecessor: string, record: un
   requireCondition(digestPattern.test(predecessor), "Expected the exact predecessor receipt.");
   const data = stableJson(record) + "\n";
   const dest = join(directory, predecessor + ".json");
-  const tmp = await mkdtemp(join(directory, ".pending-"));
-  try {
+  return withScratch("pending", async ({ path: tmp }) => {
     const path = join(tmp, "receipt");
     await writeFile(path, data, { mode: 0o600, flush: true });
     try {
@@ -73,7 +73,5 @@ export async function publish(directory: string, predecessor: string, record: un
       requireCondition(await readFile(dest, "utf8") === data, "Stale predecessor. Read the current incumbent.");
     }
     return sha256(data);
-  } finally {
-    await rm(tmp, { recursive: true, force: true });
-  }
+  }, directory);
 }

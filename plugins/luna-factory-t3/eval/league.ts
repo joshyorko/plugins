@@ -1,10 +1,10 @@
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
+import { withScratch } from "../workflows/lib/scratch.ts";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { loadTask, scoreTask, verified, type EvalTask } from "./eval.ts";
-import { runApprovedChecks } from "../workflows/v2/checks.ts";
+import { runApprovedChecks } from "../workflows/lib/checks.ts";
 import { decide, publish, successor, type Result, type Subject } from "./promotion.ts";
-import { gitBuffer, gitLine, idPattern, objectId, requireCondition, sha256, stableJson } from "../workflows/v2/git.ts";
+import { gitBuffer, gitLine, idPattern, objectId, requireCondition, sha256, stableJson } from "../workflows/lib/git.ts";
 
 type Manifest = {
   tasks: EvalTask[];
@@ -53,8 +53,8 @@ async function fingerprint(manifest: Manifest) {
       }
     }
   }
-  const sources = ["league.ts", "eval.ts", "promotion.ts", "../workflows/v3/engine.ts",
-    ...["git", "checks", "proof", "repository", "candidate", "convergence"].map(name => "../workflows/v2/" + name + ".ts")];
+  const sources = ["league.ts", "eval.ts", "promotion.ts", "replay.ts", "../workflows/lib/engine.ts",
+    ...["git", "scratch", "checks", "proof", "repository", "candidate", "convergence"].map(name => "../workflows/lib/" + name + ".ts")];
   const verifier = await Promise.all(sources.map(async name => sha256(await readFile(join(import.meta.dirname, name)))));
   return digest({ manifest, oracles, verifier, node: process.version });
 }
@@ -190,8 +190,7 @@ export async function compete(directory: string, event: Event, meter: Meter) {
     return { job, candidate: a.candidate, runId: a.runId, microUsd };
   });
   requireCondition(charges.size === 0, "Unassigned charges cannot be dropped.");
-  const scratch = await mkdtemp(join(tmpdir(), "luna-grade-"));
-  try {
+  return withScratch("grade", async ({ path: scratch }) => {
     await writeFile(join(scratch, "tasks.json"), stableJson(manifest), { mode: 0o600 });
     const before: Observation[] = [], after: Observation[] = [];
     for (const { job, runId, candidate, microUsd } of scheduled) {
@@ -209,9 +208,7 @@ export async function compete(directory: string, event: Event, meter: Meter) {
     requireCondition(await fingerprint(manifest) === subject.suite, "Holdout changed while scoring.");
     await publish(directory, parent, record);
     return record;
-  } finally {
-    await rm(scratch, { recursive: true, force: true });
-  }
+  });
 }
 
 if (import.meta.main) {

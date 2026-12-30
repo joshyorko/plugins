@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { replayV3 } from "./replay.ts";
-import { isReview } from "../workflows/v2/candidate.ts";
-import { sha256, stableJson } from "../workflows/v2/git.ts";
+import { replayFactory } from "./replay.ts";
+import { isReview } from "../workflows/lib/candidate.ts";
+import { sha256, stableJson } from "../workflows/lib/git.ts";
+import { withScratch } from "../workflows/lib/scratch.ts";
 
 export const workload = ["feature", "defect", "delete"] as const;
 export const controls = ["repair", "scope", "veto", "unknown", "satisfied", "conflict", "empty-budget"] as const;
@@ -41,12 +41,11 @@ function fixture(kind: Scenario, seed: number) {
 // Only the scheduler and agent responses are replayed. The receiver, Git proofs,
 // detached checks, branch protection, journal decisions and staged objects are real.
 export async function exercise(kind: Scenario, seed: number, directFirst?: boolean) {
-  const root = await realpath(await mkdtemp(join(tmpdir(), "luna-world-")));
-  const project = join(root, "source");
-  const git = (...args: string[]) => execFileSync("git", ["-C", project, ...args], {
-    encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
-  }).trimEnd();
-  try {
+  return withScratch("world", async ({ path: root }) => {
+    const project = join(root, "source");
+    const git = (...args: string[]) => execFileSync("git", ["-C", project, ...args], {
+      encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
+    }).trimEnd();
     execFileSync("git", ["init", "-q", "-b", "main", "--template=", project]);
     git("config", "user.name", "Fixture");
     git("config", "user.email", "fixture@example.invalid");
@@ -79,7 +78,7 @@ export async function exercise(kind: Scenario, seed: number, directFirst?: boole
       ...(kind === "explicitOptOut" ? { directFirst: false } : {}),
     };
     const observed: string[] = [];
-    const replay = await replayV3((name, args) => {
+    const replay = await replayFactory((name, args) => {
       observed.push(name);
       const head = args.workspace.baseRef;
       assert.ok(args.brief.includes(goal));
@@ -123,7 +122,7 @@ export async function exercise(kind: Scenario, seed: number, directFirst?: boole
       }
       return { status: "proposed", commit: git("commit-tree", index("write-tree"), "-p", head, "-m", "Proposal") };
     });
-    if (kind === "stopped") replay.store.set("luna-factory/v3/" + runId + "/stop-after-round", true);
+    if (kind === "stopped") replay.store.set("luna-factory-t3/" + runId + "/stop-after-round", true);
     const result = await replay.run(input, strategy, runId);
     const count = observed.length;
     assert.deepEqual(await replay.run(input, strategy, runId), result);
@@ -163,9 +162,7 @@ export async function exercise(kind: Scenario, seed: number, directFirst?: boole
     const bytes = [...replay.metadata.values()].reduce((n, args) => n + Buffer.byteLength(args.brief), 0);
     return { kind, seed, steps: count, briefBytes: bytes, observed, outcome: result.result,
       contract: sha256(stableJson({ kind, seed, goal, path, source, patch, check })) };
-  } finally {
-    await rm(root, { recursive: true, force: true });
-  }
+  });
 }
 
 export async function suite(scenarios: readonly Scenario[], seed: number) {

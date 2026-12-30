@@ -121,7 +121,7 @@ test("eval score catches out-of-scope edits, catches gamed candidates via holdou
   // 2. Gamed candidate passes public check, fails independent holdout check.
   const r2 = runEval([
     "score", "--manifest", f.manifest, "--task", "discount-rounding",
-    "--candidate", f.gamedSha, "--arm", "baseline-v2", "--out", baselineJsonl,
+    "--candidate", f.gamedSha, "--arm", "baseline", "--out", baselineJsonl,
     "--wall-sec", "18.5",
   ]);
   assert.equal(r2.status, 0, r2.stderr);
@@ -136,7 +136,7 @@ test("eval score catches out-of-scope edits, catches gamed candidates via holdou
   // 3. Genuine fix passes all checks cleanly.
   const r3 = runEval([
     "score", "--manifest", f.manifest, "--task", "discount-rounding",
-    "--candidate", f.genuineSha, "--arm", "candidate-v2-checks", "--out", candidateJsonl,
+    "--candidate", f.genuineSha, "--arm", "candidate-checks", "--out", candidateJsonl,
     "--wall-sec", "11.2", "--tokens", "4200", "--cost-usd", "0.0125", "--repairs", "0", "--interventions", "0",
   ]);
   assert.equal(r3.status, 0, r3.stderr);
@@ -155,7 +155,7 @@ test("eval score catches out-of-scope edits, catches gamed candidates via holdou
   await writeFile(changedTaskManifest, JSON.stringify(changedTask));
   const changedTaskScore = runEval([
     "score", "--manifest", changedTaskManifest, "--task", "discount-rounding",
-    "--candidate", f.genuineSha, "--arm", "candidate-v2-checks", "--out", join(f.external, "changed-task.jsonl"),
+    "--candidate", f.genuineSha, "--arm", "candidate-checks", "--out", join(f.external, "changed-task.jsonl"),
   ]);
   assert.equal(changedTaskScore.status, 0, changedTaskScore.stderr);
   assert.notEqual(JSON.parse(changedTaskScore.stdout).taskSha256, row3.taskSha256);
@@ -236,13 +236,18 @@ test("usage reconciles exact step totals without inventing costs or accepting du
   const { summarizeUsage } = await import("../eval/eval.ts");
   const runId = "a".repeat(32);
   const checkpoint = (round: number) => ({
-    key: `luna-factory/v3/${runId}/rounds/${round}`,
+    key: `luna-factory-t3/${runId}/rounds/${round}`,
     value: JSON.stringify({ runId, round, authority: "b".repeat(64), charges: [
       { step: "r" + round + "-plan", model: "one", tokens: 12, costUsd: null },
       { step: "r" + round + "-1-batch-1", model: "two", tokens: 8, costUsd: 0.25 },
     ] }),
   });
   const entries = [checkpoint(2), checkpoint(1)];
+  for (const step of ["r1-1-check", "r1-1-batch-1-receive", "r1-checkpoint", "r1-3-review"]) {
+    const invalid = checkpoint(1);
+    invalid.value = invalid.value.replace("r1-plan", step);
+    assert.throws(() => summarizeUsage([invalid]), /Unbound/, step);
+  }
   const data = [1, 2].map(n => ({ runId, step: "r" + n + "-plan", tokens: 12, costUsd: 0.5 }));
   assert.equal(summarizeUsage(entries).tokens, 40);
   assert.equal(summarizeUsage(entries, data.slice(1)).costUsd, null);

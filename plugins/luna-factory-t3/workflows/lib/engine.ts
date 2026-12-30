@@ -1,7 +1,7 @@
-import { decideAdmission, type AttemptReceipt, type CandidateTask, type FrozenObjective } from "../v2/convergence.ts";
-import { planBatches, type Batch } from "../v2/repository.ts";
-import { requireCondition, sha256, stableJson } from "../v2/git.ts";
-import type { ApprovedChecksResult } from "../v2/checks.ts";
+import { decideAdmission, type AttemptReceipt, type CandidateTask, type FrozenObjective } from "./convergence.ts";
+import { planBatches, type Batch } from "./repository.ts";
+import { requireCondition, sha256, stableJson } from "./git.ts";
+import type { ApprovedChecksResult } from "./checks.ts";
 
 export type Task = Batch & { criterion: string; instruction: string };
 export type Approach = { hypothesis: string; tasks: readonly Task[] };
