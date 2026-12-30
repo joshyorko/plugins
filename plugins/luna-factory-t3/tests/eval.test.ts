@@ -148,6 +148,17 @@ test("eval score catches out-of-scope edits, catches gamed candidates via holdou
   assert.equal(row3.passedHoldout, true);
   assert.equal(row3.tokens, 4200);
   assert.equal(row3.costUsd, 0.0125);
+  assert.match(row3.taskSha256, /^[a-f0-9]{64}$/);
+  const changedTaskManifest = join(f.external, "changed-task.json");
+  const changedTask = JSON.parse(await readFile(f.manifest, "utf8"));
+  changedTask.tasks[0].objective += " Preserve cents exactly.";
+  await writeFile(changedTaskManifest, JSON.stringify(changedTask));
+  const changedTaskScore = runEval([
+    "score", "--manifest", changedTaskManifest, "--task", "discount-rounding",
+    "--candidate", f.genuineSha, "--arm", "candidate-v2-checks", "--out", join(f.external, "changed-task.jsonl"),
+  ]);
+  assert.equal(changedTaskScore.status, 0, changedTaskScore.stderr);
+  assert.notEqual(JSON.parse(changedTaskScore.stdout).taskSha256, row3.taskSha256);
 
   const writtenLine = (await readFile(candidateJsonl, "utf8")).trim();
   assert.deepEqual(JSON.parse(writtenLine), row3);
@@ -156,6 +167,7 @@ test("eval score catches out-of-scope edits, catches gamed candidates via holdou
   const cmp = runEval(["compare", "--baseline", baselineJsonl, "--candidate", candidateJsonl]);
   assert.equal(cmp.status, 0, cmp.stderr);
   assert.match(cmp.stdout, /Paired Eval Comparison \(1 shared task\)/);
+  assert.match(cmp.stdout, /\| Verified outcomes \(all gates\) \| 0\/1 \| 1\/1 \|/);
   assert.match(cmp.stdout, /\| Public pass \| 1\/1 \| 1\/1 \|/);
   assert.match(cmp.stdout, /\| Holdout pass \| 0\/1 \| 1\/1 \|/);
   assert.match(cmp.stdout, /\| Scope clean \| 1\/1 \| 1\/1 \|/);
@@ -163,6 +175,61 @@ test("eval score catches out-of-scope edits, catches gamed candidates via holdou
   assert.match(cmp.stdout, /\| Total tokens \| unknown \| 4200 \|/);
   assert.match(cmp.stdout, /\| Total costUsd \| unknown \| \$0\.0125 \|/);
   assert.match(cmp.stdout, /\| discount-rounding \| P\/F\/Y \| P\/P\/Y \|/);
+});
+
+test("compare rejects dropped, duplicate, mixed-arm, and differently bound task rows", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "eval-compare-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const row = (taskId: string, overrides: Record<string, unknown> = {}) => ({
+    taskId, arm: "baseline", pluginRev: null, taskSha256: "a".repeat(64),
+    baseSha: "b".repeat(40), candidateSha: "c".repeat(40), ancestryOk: true,
+    scopeClean: true, diffCheckOk: true, passedPublic: true, passedHoldout: true,
+    wallSec: 1, tokens: 10, costUsd: 0.01, repairs: 0, interventions: 0, notes: null,
+    ...overrides,
+  });
+  const compare = async (baseRows: unknown[], candidateRows: unknown[]) => {
+    const baseline = join(dir, "baseline.jsonl");
+    const candidate = join(dir, "candidate.jsonl");
+    await writeFile(baseline, baseRows.map((r) => JSON.stringify(r)).join("\n") + "\n");
+    await writeFile(candidate, candidateRows.map((r) => JSON.stringify(r)).join("\n") + "\n");
+    return runEval(["compare", "--baseline", baseline, "--candidate", candidate]);
+  };
+
+  const dropped = await compare([row("task-a"), row("task-b")], [row("task-a", { arm: "candidate" })]);
+  assert.equal(dropped.status, 1);
+  assert.match(dropped.stderr, /equal task ID sets/);
+
+  const duplicate = await compare([row("task-a")], [row("task-a", { arm: "candidate", passedPublic: false }), row("task-a", { arm: "candidate" })]);
+  assert.equal(duplicate.status, 1);
+  assert.match(duplicate.stderr, /duplicate task IDs/);
+
+  const mixedArm = await compare([row("task-a"), row("task-b", { arm: "other" })], [row("task-a", { arm: "candidate" }), row("task-b", { arm: "candidate" })]);
+  assert.equal(mixedArm.status, 1);
+  assert.match(mixedArm.stderr, /one arm/);
+
+  const mismatchedContract = await compare([row("task-a")], [row("task-a", { arm: "candidate", taskSha256: "d".repeat(64) })]);
+  assert.equal(mismatchedContract.status, 1);
+  assert.match(mismatchedContract.stderr, /different base or contract/);
+
+  const invalidMetric = await compare([row("task-a", { costUsd: -1 })], [row("task-a", { arm: "candidate" })]);
+  assert.equal(invalidMetric.status, 1);
+  assert.match(invalidMetric.stderr, /Invalid JSONL row/);
+  for (const invalid of [{ candidateSha: ["a".repeat(40)] }, { passedHoldout: "false" }, { tokens: 1.5 }]) {
+    assert.equal((await compare([row("a")], [row("a", invalid)])).status, 1);
+  }
+});
+
+test("score rejects an ambiguous manifest task ID", async (t) => {
+  const f = await setupEvalFixture(t);
+  const manifest = join(f.external, "ambiguous.json");
+  const original = JSON.parse(await readFile(f.manifest, "utf8"));
+  await writeFile(manifest, JSON.stringify({ tasks: [...original.tasks, original.tasks[0]] }));
+  const result = runEval([
+    "score", "--manifest", manifest, "--task", "discount-rounding",
+    "--candidate", f.genuineSha, "--arm", "candidate", "--out", join(f.external, "ambiguous.jsonl"),
+  ]);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /Ambiguous task/);
 });
 
 test("usage reconciles exact step totals without inventing costs or accepting duplicate evidence", async t => {

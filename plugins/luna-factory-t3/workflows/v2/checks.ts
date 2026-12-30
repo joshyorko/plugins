@@ -67,6 +67,14 @@ function runSingleCheck(cwd: string, check: ApprovedCheck, timeoutMs: number): P
 const bind = (commit: string, status: "pass" | "false" | "unknown", checks: readonly CheckOutcome[]) =>
   sha256(stableJson({ commit, status, checks: checks.map(({ id, argv, exitCode, status: s, stdoutSha256, stderrSha256 }) => ({ id, argv, exitCode, status: s, stdoutSha256, stderrSha256 })) }));
 
+export function matchesChecks(commit: string, approved: readonly ApprovedCheck[], result: ApprovedChecksResult) {
+  return result.bindingSha256 === bind(commit, result.status, result.checks) &&
+    (result.status !== "pass" || result.checks.length === approved.length) &&
+    result.checks.every(({ id, argv, status, exitCode }, i) => id === approved[i]?.id &&
+      stableJson(argv) === stableJson(approved[i].argv) &&
+      (result.status !== "pass" || (status === "pass" && exitCode === 0)));
+}
+
 export async function runApprovedChecks(
   repo: string, commit: string, checks: readonly ApprovedCheck[], options: { timeoutMs?: number; failFast?: boolean } = {},
 ): Promise<ApprovedChecksResult> {
@@ -96,6 +104,5 @@ export async function runApprovedChecks(
   } finally {
     await runGit(repo, ["worktree", "remove", "--force", worktree], { timeoutMs: 15_000 }).catch(() => undefined);
     await rm(scratch, { recursive: true, force: true });
-    await runGit(repo, ["worktree", "prune"], { timeoutMs: 15_000 }).catch(() => undefined);
   }
 }

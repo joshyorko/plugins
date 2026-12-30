@@ -1,0 +1,160 @@
+import { freezeSource, gitLine, runIdPattern, sha256, stableJson } from "../workflows/v2/git.ts";
+import { matchesChecks } from "../workflows/v2/checks.ts";
+import { revalidateSubject } from "../workflows/v2/repository.ts";
+
+// Only the scheduler is simulated. Its journal can survive the process in fault tests.
+async function drive(iterator: Generator): Promise<any> {
+  let next = iterator.next();
+  while (!next.done) next = iterator.next(await next.value);
+  return next.value;
+}
+
+let sequence = 0;
+
+export async function replayV3(reply: (name: string, args: any) => unknown, usage?: { tokens: number; costUsd: number },
+  { store = new Map<string, any>(), journal = new Map<string, any>() } = {}) {
+  const calls: string[] = [];
+  const metadata = new Map<string, any>();
+  const registrations = new Map<string, any>();
+  const effects = {
+    fn: (f: Function) => f, gen: (f: Function) => f(),
+    tryPromise: ({ try: op }: any) => (function* () { return yield op(); })(),
+    all: (items: Generator[]) => (function* () { return yield Promise.all(items.map(drive)); })(),
+    fail: (error: Error) => { throw error; },
+  };
+  function* step(name: string, _: unknown, body: Generator, capture = false) {
+    if (journal.has(name)) return journal.get(name);
+    calls.push(name);
+    const work = drive(body);
+    const result = yield capture ? work.then(value => ({ outcome: "done", value }),
+      error => ({ outcome: "failed", reason: error.message })) : work;
+    journal.set(name, result);
+    return result;
+  }
+  step.try = (name: string, schema: unknown, body: Generator) => step(name, schema, body, true);
+  const agent = { *try(name: string, args: any) {
+    if (journal.has(name)) return journal.get(name);
+    calls.push(name);
+    metadata.set(name, args);
+    const value = yield reply(name, args);
+    const result = value === null ? { outcome: "failed", reason: "timeout" }
+      : { outcome: "done", value, usage };
+    journal.set(name, result);
+    return result;
+  } };
+  const schema: any = new Proxy(() => schema, { get: () => schema });
+  const runtime = {
+    step, agent, title: function* () {},
+    workflow(name: string, options: any, body: any) { registrations.set(name + "/" + options.version, body); },
+    store: { transaction: (body: Generator) => body, entry(key: string) {
+      const get = () => store.has(key) ? { value: store.get(key) } : undefined;
+      return {
+        get: (function* () { return get(); })(),
+        *set(value: any) { store.set(key, value); },
+        *update(f: Function) { store.set(key, f(get())); return get(); },
+      };
+    } },
+  };
+  Object.assign(globalThis, {
+    T3: runtime, Schema: schema, Effect: effects,
+    Option: { isSome: Boolean, getOrElse: (o: any, f: Function) => o ? o.value : f() },
+  });
+  await import("../workflows/luna-factory-v2.ts?fixture=" + ++sequence);
+  if (!registrations.has("luna-factory/2")) throw Error("V2 registration missing.");
+  const run = async (input: any, strategy: unknown, runId: string) => {
+    const reason = await inspectJournal(input, strategy, runId, store, journal);
+    if (reason) return { result: "blocked", reason };
+    return drive(registrations.get("luna-factory-v3/3")({ input, strategy }, { id: runId }));
+  };
+  return { run, store, journal, calls, metadata };
+}
+
+async function inspectJournal(input: any, strategy: any, runId: string, store: Map<string, any>, journal: Map<string, any>) {
+  const source = journal.get("freeze")?.value;
+  if (!source) return journal.size ? "Missing freeze." : undefined;
+  const authority = sha256(stableJson({ version: 3, value: input, strategy }));
+  const owner = store.get("luna-factory/candidate/" + sha256(stableJson([input.project, input.logicalKey])));
+  if (!runIdPattern.test(runId) || source.authority !== authority || source.project !== input.project ||
+      source.base !== input.base || source.generation !== input.generation ||
+      stableJson(source.paths) !== stableJson(input.authorizedWritePaths) ||
+      (journal.has("reserve") && (owner?.runId !== runId || owner.authority !== authority))) return "Stale authority.";
+  const prefix = "luna-factory/v3/" + runId + "/rounds/";
+  const count = [...store.keys()].filter(key => key.startsWith(prefix)).length;
+  if (journal.has("r" + (count + 1) + "-checkpoint")) return "Missing round receipt.";
+  for (let round = 1; round <= count; round++) {
+    const snapshot = JSON.parse(store.get(prefix + round) ?? "null");
+    if (snapshot?.runId !== runId || snapshot.authority !== authority || snapshot.round !== round) {
+      throw Error("Checkpoint conflict.");
+    }
+    if (snapshot.charges.some(({ step }: { step: string }) => !journal.has(step))) return "Incomplete round journal.";
+  }
+  const ref = (name: string) => gitLine(source.project, ["rev-parse", "--verify", "refs/luna-factory/" + name]);
+  try {
+    if (await freezeSource(source.project, source.base, { requireBranch: true }) !== source.sourceRef) return "Source changed.";
+    const staged = journal.get("stage-review")?.value;
+    if (staged) {
+      if (await ref("reviews/" + runId) !== staged.id || await ref("candidates/" + runId) !== staged.record.commit ||
+          stableJson(JSON.parse(await gitLine(source.project, ["cat-file", "blob", staged.id]))) !== stableJson(staged.record)) {
+        return "Staged review changed.";
+      }
+    }
+    for (const [name, row] of journal) {
+      if (!/^r\d+-[12]-proof$/.test(name) || row.value?.status !== "pass") continue;
+      const prefix = name.slice(0, -6);
+      const subject = row.value;
+      if (!staged && !journal.has(prefix + "-review") &&
+          await ref("progress/" + runId + "/" + prefix + "-verify") !== subject.commit) return "Stale Git pin.";
+      await revalidateSubject(source, subject, input.predicates ?? []);
+      for (const suffix of ["-check", "-measure"]) {
+        const receipt = journal.get(prefix + suffix)?.value;
+        const approved = suffix === "-check" ? input.checks : [strategy.metric?.check];
+        if (receipt && !matchesChecks(subject.commit, approved, receipt)) return "Stale check evidence.";
+      }
+    }
+  } catch { return "Cannot reproduce Git evidence."; }
+}
+
+// Read a native snapshot only. Never pass native input to the simulated dispatcher.
+if (import.meta.main) {
+  const [, , path, runId, mode] = process.argv;
+  if (!path || !runIdPattern.test(runId)) throw Error("Expected a local T3 database and full V3 run ID.");
+  const { DatabaseSync } = await import("node:sqlite");
+  const db = new DatabaseSync(path, { readOnly: true });
+  db.exec("PRAGMA query_only=ON; BEGIN");
+  const run = db.prepare("SELECT * FROM workflow_runs WHERE run_id=? AND workflow='luna-factory-v3' AND version=3").get(runId);
+  if (!run) throw Error("Unknown V3 run.");
+  const steps = db.prepare("SELECT * FROM workflow_steps WHERE run_id=? ORDER BY started_at,name").all(runId);
+  const items = db.prepare("SELECT type,provider_turn_id FROM orchestration_v2_projection_turn_items WHERE thread_id=? AND run_id=?");
+  const turn = db.prepare("SELECT status,json_extract(payload_json,'$.turnTokenUsage') AS usage FROM orchestration_v2_projection_provider_turns WHERE thread_id=? AND provider_turn_id=?");
+  const usage = steps.filter(s => s.kind === "agent").map(s => {
+    if (!/^r\d+-(plan|\d+-(review|batch-\d+))$/.test(String(s.name))) throw Error("Unknown V3 agent step.");
+    const events = items.all(s.thread_id, s.turn_id);
+    const ids = new Set(events.map(i => i.provider_turn_id).filter(Boolean));
+    const count = (key: string) => events.filter(e => e.type === key).length;
+    const row = ids.size === 1 ? turn.get(s.thread_id, [...ids][0]) : null;
+    const u = JSON.parse(String(row?.usage ?? "null"));
+    const known = s.status === "completed" && s.attempts === 1 && row?.status === "completed" &&
+      u?.usageScope === "main_agent" && u.usageStatus === "complete" && u.hasSubagents === false &&
+      u.models?.length === 1 && /^[\w./:@-]{1,160}$/.test(u.models[0]) &&
+      [u.inputTokens, u.outputTokens, u.cachedInputTokens].every(n => Number.isSafeInteger(n) && n >= 0) &&
+      u.cachedInputTokens <= u.inputTokens;
+    return { runId, step: s.name, status: s.status, attempts: s.attempts, model: known ? u.models[0] : null,
+      tokens: known ? u.inputTokens + u.outputTokens : null, cachedInput: known ? u.cachedInputTokens : null,
+      costUsd: null, approvals: count("approval_request"), commands: count("command_execution"), tools: count("dynamic_tool") };
+  });
+  if (mode === "--usage") {
+    db.close();
+    console.log(JSON.stringify(usage));
+  } else {
+    const { input, strategy } = JSON.parse(String(run.input_json));
+    const key = "luna-factory/candidate/" + sha256(stableJson([input.project, input.logicalKey]));
+    const stored = db.prepare("SELECT key,value_json FROM workflow_store WHERE key=? OR key LIKE ?").all(key, "luna-factory/v3/" + runId + "/%");
+    db.close();
+    const store = new Map(stored.map(row => [String(row.key), JSON.parse(String(row.value_json))]));
+    const journal = new Map(steps.map(step => [String(step.name), JSON.parse(String(step.result_json))]));
+    const problem = await inspectJournal(input, strategy, runId, store, journal);
+    const result = JSON.parse(String(run.result_json))?.result ?? null;
+    console.log(JSON.stringify({ runId, status: run.status, result, steps: usage, problem: problem ?? null }));
+    if (problem) process.exitCode = 1;
+  }
+}

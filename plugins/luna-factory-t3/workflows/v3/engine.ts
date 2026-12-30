@@ -42,12 +42,14 @@ export function admitBatch(objective: FrozenObjective, item: Task, prior: readon
   return task;
 }
 
-// Check output is an excerpt. Accept only one complete, digest-matched JSON number.
+export function completeOutput(item: ApprovedChecksResult["checks"][number]) {
+  return item.status === "pass" && item.exitCode === 0 && item.stderrSha256 === sha256("") &&
+    [item.outputExcerpt, item.outputExcerpt + "\n", item.outputExcerpt + "\r\n"].some(s => sha256(s) === item.stdoutSha256);
+}
+
 export function measurement(result: ApprovedChecksResult): number {
   const [item] = result.checks;
-  requireCondition(result.status === "pass" && result.checks.length === 1 && item.status === "pass" &&
-    item.exitCode === 0 && item.stderrSha256 === sha256("") &&
-    [item.outputExcerpt, item.outputExcerpt + "\n", item.outputExcerpt + "\r\n"].some(s => sha256(s) === item.stdoutSha256),
+  requireCondition(result.status === "pass" && result.checks.length === 1 && completeOutput(item),
     "Incomplete measurement output.");
   const value: unknown = JSON.parse(item.outputExcerpt);
   requireCondition(typeof value === "number" && Number.isFinite(value), "Expected one finite measurement.");
@@ -87,14 +89,6 @@ export function total(charges: readonly Usage[]): Usage {
   return { tokens: sum("tokens"), costUsd: sum("costUsd") };
 }
 
-export function checkSummary(result: ApprovedChecksResult) {
-  return {
-    status: result.status, binding: result.bindingSha256,
-    checks: result.checks.map(({ id, status, exitCode, stdoutSha256, stderrSha256 }) =>
-      ({ id, status, exitCode, stdoutSha256, stderrSha256 })),
-  };
-}
-
 export type Decision = {
   hypothesis: string;
   status: "rejected" | "blocked" | "verified";
@@ -103,6 +97,7 @@ export type Decision = {
   commit?: string;
   failure?: string;
   score?: number;
+  patch?: string;
   verification?: string;
 };
 

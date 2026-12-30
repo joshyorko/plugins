@@ -7,6 +7,8 @@ import { test, type TestContext } from "node:test";
 import { charge, measurement, total, validatePlan } from "../workflows/v3/engine.ts";
 import { runApprovedChecks } from "../workflows/v2/checks.ts";
 import { isReview } from "../workflows/v2/candidate.ts";
+import { sha256 } from "../workflows/v2/git.ts";
+import { replayV3 } from "../eval/replay.ts";
 
 const runId = "7".repeat(32);
 const prefix = "luna-factory/v3/" + runId;
@@ -14,14 +16,6 @@ const model = (name: string) => ({ instanceId: "test", model: name, effort: "hig
 const command = (id: string, js: string) => ({ id, argv: [process.execPath, "-e", js] });
 const read = "Number(require('fs').readFileSync('value','utf8'))";
 const metric = { check: command("measure", "console.log(" + read + ")"), direction: "min", target: 7, minimumGain: 1 };
-
-// Only the T3 scheduler and agent responses are simulated. Git, checks, proofs,
-// checkpoint refs, candidate integration and review staging run unmodified.
-async function drive(iterator: Generator): Promise<any> {
-  let next = iterator.next();
-  while (!next.done) next = iterator.next(await next.value);
-  return next.value;
-}
 
 async function fixture(t: TestContext) {
   const scratch = mkdtempSync(join(tmpdir(), "factory-test-"));
@@ -54,69 +48,18 @@ async function fixture(t: TestContext) {
     route: [model("first"), model("repair")],
   };
   const strategy: any = { mode: "feature", maxRounds: 2, candidates: 2, planner: [model("plan")], reviewer: [model("judge")] };
-  const store = new Map<string, any>();
-  const journal = new Map<string, any>();
-  const calls: string[] = [];
-  const metadata = new Map<string, any>();
   const changes: Record<string, string> = { "r1-1-batch-1": "9", "r1-2-batch-1": "8", "r2-1-batch-1": "7", "r2-2-batch-1": "6" };
   const hooks: Record<string, (args: any) => any> = {};
-  const registrations = new Map<string, any>();
-  const effects = {
-    fn: (f: Function) => f, gen: (f: Function) => f(),
-    tryPromise: ({ try: op }: any) => (function* () { return yield op(); })(),
-    all: (items: Generator[]) => (function* () { return yield Promise.all(items.map(drive)); })(),
-    fail: (error: Error) => { throw error; },
-  };
-  function* step(name: string, _: unknown, body: Generator) {
-    if (journal.has(name)) return journal.get(name);
-    calls.push(name);
-    const result = yield drive(body);
-    journal.set(name, result);
-    return result;
-  }
-  step.try = function* (name: string, _: unknown, body: Generator) {
-    if (journal.has(name)) return journal.get(name);
-    calls.push(name);
-    const result = yield drive(body).then(value => ({ outcome: "done", value }), error => ({ outcome: "failed", reason: error.message }));
-    journal.set(name, result);
-    return result;
-  };
-  const agent = { *try(name: string, args: any) {
-    if (journal.has(name)) return journal.get(name);
-    calls.push(name);
-    metadata.set(name, args);
+  const { store, journal, calls, metadata, run: replay } = await replayV3((name, args) => {
     const head = args.workspace.baseRef;
-    const value = hooks[name] ? hooks[name](args) : name.endsWith("-plan")
+    return hooks[name] ? hooks[name](args) : name.endsWith("-plan")
       ? { diagnosis: "Inspect feedback", approaches: Array.from({ length: strategy.candidates }, (_, i) => ({
         hypothesis: name + "-" + i, tasks: [{ id: "edit", criterion: "A1", instruction: "Update", paths: ["value"], dependsOn: [] }],
       })) }
       : name.endsWith("-review") ? { head, criteria: [{ id: "A1", status: "pass", evidence: "Inspected value" }] }
       : { status: "proposed", commit: proposal(head, "value", changes[name]) };
-    const result = value === null ? { outcome: "failed", reason: "timeout" }
-      : { outcome: "done", value, usage: { tokens: 11, costUsd: 0.25 } };
-    journal.set(name, result);
-    return result;
-  } };
-  const schema: any = new Proxy(() => schema, { get: () => schema });
-  const runtime = {
-    step, agent, title: function* () {},
-    workflow(name: string, options: any, body: any) { registrations.set(name + "/" + options.version, body); },
-    store: { transaction: (body: Generator) => body, entry(key: string) {
-      const get = () => store.has(key) ? { value: store.get(key) } : undefined;
-      return {
-        get: (function* () { return get(); })(),
-        *set(value: any) { store.set(key, value); },
-        *update(f: Function) { store.set(key, f(get())); return get(); },
-      };
-    } },
-  };
-  Object.assign(globalThis, {
-    T3: runtime, Schema: schema, Effect: effects,
-    Option: { isSome: Boolean, getOrElse: (o: any, f: Function) => o ? o.value : f() },
-  });
-  await import("../workflows/luna-factory-v2.ts?fixture=" + encodeURIComponent(scratch));
-  assert.ok(registrations.has("luna-factory/2"));
-  const run = () => drive(registrations.get("luna-factory-v3/3")({ input, strategy }, { id: runId }));
+  }, { tokens: 11, costUsd: 0.25 });
+  const run = () => replay(input, strategy, runId);
   const record = (index: number) => JSON.parse(store.get(prefix + "/rounds/" + index));
   return { run, git, calls, changes, input, strategy, store, journal, metadata, record, hooks, proposal };
 }
@@ -155,6 +98,103 @@ test("a deterministic failure skips later work, escalates and retains only an in
   assert.ok(!f.calls.includes("r1-1-review"));
   assert.equal(f.metadata.get("r2-1-batch-1").model.model, "repair");
   assert.equal(f.record(1).decisions[0].status, "rejected");
+});
+
+test("one direct task spends only a writer and independent review, even on replay", async t => {
+  const f = await fixture(t);
+  Object.assign(f.strategy, { directFirst: true, candidates: 1, maxAgentSteps: 2 });
+  const result = await f.run();
+  assert.equal(result.result, "review");
+  assert.deepEqual([...f.metadata.keys()], ["r1-1-batch-1", "r1-1-review"]);
+  assert.equal(result.agentSteps, 2);
+  assert.equal(f.record(1).charges.length, 2);
+  assert.equal(f.git("show", result.review.record.commit + ":value"), "9");
+  assert.equal(f.metadata.get("r1-1-review").workspace.baseRef, result.review.record.commit);
+  assert.ok(!f.metadata.get("r1-1-review").brief.includes("diff --git"));
+  assert.deepEqual(await f.run(), result);
+  assert.equal(f.git("rev-parse", "HEAD"), f.input.base);
+});
+
+test("an opt-in self-contained review gets the complete Git change without changing reviewer permissions", async t => {
+  const f = await fixture(t);
+  Object.assign(f.strategy, { directFirst: true, candidates: 1, reviewPacket: true });
+  const result = await f.run();
+  assert.equal(result.result, "review");
+  const review = f.metadata.get("r1-1-review");
+  assert.equal(review.runtimeMode, "approval-required");
+  const diff = f.git("diff", "--full-index", f.input.base, result.review.record.commit);
+  assert.ok(review.brief.includes(diff));
+  assert.equal(f.record(1).decisions[0].patch, sha256(diff + "\n"));
+  assert.equal(f.metadata.size, 2);
+});
+
+test("a binary or oversize change cannot reach a reviewer as an incomplete packet", async t => {
+  for (const contents of ["9\0", "9".repeat(18_000)]) {
+    const f = await fixture(t);
+    Object.assign(f.strategy, { directFirst: true, candidates: 1, reviewPacket: true });
+    f.input.checks = [command("smoke", "process.exit(0)")];
+    f.changes["r1-1-batch-1"] = contents;
+    assert.equal((await f.run()).result, "blocked");
+    assert.equal(f.metadata.size, 1);
+    assert.ok(!f.calls.includes("stage-review"));
+  }
+});
+
+test("only approved, complete check output reaches an independent self-contained review", async t => {
+  for (const scenario of ["proof", "truncated", "unknown", "stderr"]) {
+    const f = await fixture(t);
+    Object.assign(f.strategy, { candidates: 1, directFirst: true, reviewPacket: true,
+      reviewChecks: [scenario === "unknown" ? "unapproved" : "control"] });
+    const proof = JSON.stringify({ observed: ["writer", "checks", "review"], exactHead: true });
+    f.input.checks.push(command("control", scenario === "truncated" ? "console.log('a'.repeat(2000))" :
+      scenario === "stderr" ? "console.error('error')" : "console.log(" + JSON.stringify(proof) + ")"));
+    f.input.checks.push(command("private", "console.log('withheld text')"));
+    const result = await f.run();
+    if (scenario === "proof") {
+      assert.equal(result.result, "review");
+      const { brief } = f.metadata.get("r1-1-review");
+      assert.ok(brief.includes(proof));
+      assert.ok(!brief.includes("withheld text"));
+    } else {
+      assert.equal(result.result, "blocked", scenario);
+      assert.ok(!f.metadata.has("r1-1-review"));
+      if (scenario === "unknown") assert.equal(f.metadata.size, 0);
+    }
+  }
+});
+
+test("a rejected direct change goes back to planning with its failure and the remaining budget", async t => {
+  for (const allowance of [3, 4]) {
+    const f = await fixture(t);
+    Object.assign(f.strategy, { directFirst: true, candidates: 1, maxAgentSteps: allowance });
+    f.changes["r1-1-batch-1"] = "11";
+    const result = await f.run();
+    assert.equal(result.result, allowance === 3 ? "exhausted" : "review");
+    assert.equal(f.metadata.size, allowance === 3 ? 1 : 4);
+    if (allowance === 4) assert.match(f.metadata.get("r2-plan").brief, /Rejected by test/);
+  }
+});
+
+test("reserve all writers and reviewers before admitting a round, even across two arms", async t => {
+  for (const allowance of [0, 4, -1, 2.5]) {
+    const f = await fixture(t);
+    f.strategy.maxAgentSteps = allowance;
+    assert.equal((await f.run()).result, [0, 4].includes(allowance) ? "exhausted" : "blocked");
+    assert.equal(f.metadata.size, 0);
+  }
+  const f = await fixture(t);
+  f.strategy.maxAgentSteps = 5;
+  f.input.authorizedWritePaths.push("copy");
+  f.hooks["r1-plan"] = () => ({ diagnosis: "Split work", approaches: ["a", "b"].map(hypothesis => ({
+    hypothesis, tasks: ["value", "copy"].map(id => ({ id, paths: [id], criterion: "A1", instruction: "Change", dependsOn: [] })),
+  })) });
+  const result = await f.run();
+  assert.equal(result.result, "exhausted");
+  assert.equal(result.exhausted, "agent-steps");
+  assert.equal(result.agentSteps, 1);
+  assert.deepEqual([...f.metadata.keys()], ["r1-plan"]);
+  assert.equal(f.record(1).charges.length, 1);
+  assert.equal(f.record(1).selected, null);
 });
 
 test("a stop request during a round allows both arms to finish and prevents the next plan", async t => {
@@ -238,6 +278,38 @@ test("replayed receiver and store steps are idempotent after a lost journal writ
   await assert.rejects(f.run(), /Checkpoint conflict/);
 });
 
+test("a stale reviewer cannot consume a replacement verify ref", async t => {
+  const f = await fixture(t);
+  f.strategy.candidates = 1;
+  const ref = "refs/luna-factory/progress/" + runId + "/r1-1-verify";
+  f.hooks["r1-1-review"] = ({ workspace }) => {
+    f.git("update-ref", ref, f.input.base, workspace.baseRef);
+    return { head: workspace.baseRef, criteria: [{ id: "A1", status: "pass", evidence: "Old tree" }] };
+  };
+  assert.equal((await f.run()).result, "blocked");
+  assert.equal(f.git("rev-parse", ref), f.input.base);
+  assert.equal(f.git("for-each-ref", "refs/luna-factory/reviews"), "");
+});
+
+for (const change of ["authority", "check", "source", "proof"]) {
+  test("a restart revalidates the " + change + " before asking for missing review", async t => {
+    const f = await fixture(t);
+    f.strategy.candidates = 1;
+    f.hooks["r1-1-review"] = () => { throw Error("cut"); };
+    await assert.rejects(f.run(), /cut/);
+    delete f.hooks["r1-1-review"];
+    const attempts = f.calls.length;
+    if (change === "authority") f.input.generation++;
+    if (change === "check") f.journal.get("r1-1-check").value.checks[0].stdoutSha256 = "a".repeat(64);
+    if (change === "proof") f.journal.get("r1-1-proof").value.proofs[0] = "b".repeat(64);
+    if (change === "source") f.git("switch", "-qc", "replacement");
+    const result = await f.run();
+    assert.equal(f.calls.slice(attempts).filter(call => call.endsWith("-review")).length, 0);
+    assert.equal(result.result, "blocked");
+    assert.equal(f.git("for-each-ref", "refs/luna-factory/reviews"), "");
+  });
+}
+
 test("a veto finishes a stopped round without a winner or another admission", async t => {
   const f = await fixture(t);
   f.strategy.candidates = 1;
@@ -270,10 +342,33 @@ test("scope violations, empty commits and unsupported bypasses fail before check
 test("baseline gates prevent all agent work on missing regression or already reached target", async t => {
   for (const mode of ["performance", "defect"]) {
     const f = await fixture(t);
+    if (mode === "performance") {
+      f.input.checks = [command("test", "process.exit(0)")];
+      Object.assign(f.input, { predicates: [{ id: "content", criterion: "A1",
+        kind: "git.file-sha256", path: "value", sha256: sha256("10\n") }] });
+    }
     Object.assign(f.strategy, mode === "performance" ? { mode, metric: { ...metric, target: 10 } }
       : { mode, regression: { check: "test", exitCode: 2 } });
-    assert.equal((await f.run()).result, mode === "performance" ? "already-at-target" : "blocked");
+    const receipt = await f.run();
+    assert.equal(receipt.result, mode === "performance" ? "already-at-target" : "blocked");
+    if (mode === "performance") assert.match(receipt.verification, /^[0-9a-f]{64}$/);
     assert.equal(f.metadata.size, 0);
+  }
+});
+
+test("a target value cannot waive a failing check or a conflicting file predicate", async t => {
+  for (const gate of ["check", "predicate", "unknown"]) {
+    const f = await fixture(t);
+    Object.assign(f.strategy, { mode: "performance", metric: { ...metric, target: 10 } });
+    if (gate === "predicate") {
+      f.input.checks = [command("test", "process.exit(0)")];
+      Object.assign(f.input, { predicates: [{ id: "content", criterion: "A1",
+        kind: "git.file-sha256", path: "value", sha256: sha256("9\n") }] });
+    }
+    if (gate === "unknown") f.input.checks = [{ id: "test", argv: ["/missing/command"] }];
+    assert.equal((await f.run()).result, "blocked", gate);
+    assert.equal(f.metadata.size, 0);
+    assert.ok(!f.calls.includes("stage-review"));
   }
 });
 

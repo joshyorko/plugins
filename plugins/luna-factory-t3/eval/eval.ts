@@ -2,7 +2,7 @@ import { appendFile, mkdir, readFile, realpath } from "node:fs/promises";
 import { dirname, isAbsolute, resolve } from "node:path";
 import { runApprovedChecks, validChecks, type ApprovedCheck } from "../workflows/v2/checks.ts";
 import { total as sumUsage, type Charge, type Usage } from "../workflows/v3/engine.ts";
-import { digestPattern, isLiteralPath, objectId, runGit, runIdPattern, sha256 } from "../workflows/v2/git.ts";
+import { digestPattern, isLiteralPath, objectId, runGit, runIdPattern, sha256, stableJson } from "../workflows/v2/git.ts";
 import { executeProofs } from "../workflows/v2/proof.ts";
 
 export interface EvalTask {
@@ -19,6 +19,7 @@ export interface EvalRow {
   readonly taskId: string;
   readonly arm: string;
   readonly pluginRev: string | null;
+  readonly taskSha256: string;
   readonly baseSha: string;
   readonly candidateSha: string;
   readonly ancestryOk: boolean;
@@ -38,7 +39,9 @@ function parseFlags(argv: readonly string[]): Record<string, string> {
   const flags: Record<string, string> = {};
   for (let i = 0; i < argv.length; i += 1) {
     const key = argv[i];
-    if (!key.startsWith("--") || i + 1 >= argv.length) throw new Error(`Invalid argument: ${key}`);
+    if (!key.startsWith("--") || i + 1 >= argv.length || Object.hasOwn(flags, key.slice(2))) {
+      throw new Error(`Invalid or duplicate argument: ${key}`);
+    }
     flags[key.slice(2)] = argv[++i];
   }
   return flags;
@@ -53,14 +56,19 @@ function requiredFlag(flags: Record<string, string>, name: string): string {
 function optionalNumber(flags: Record<string, string>, name: string): number | null {
   if (flags[name] === undefined) return null;
   const parsed = Number(flags[name]);
-  if (!Number.isFinite(parsed) || parsed < 0) throw new Error(`Invalid numeric value for --${name}: ${flags[name]}`);
+  if (!flags[name].trim() || !Number.isFinite(parsed) || parsed < 0 ||
+      (name !== "cost-usd" && name !== "wall-sec" && !Number.isSafeInteger(parsed))) {
+    throw new Error(`Invalid numeric value for --${name}: ${flags[name]}`);
+  }
   return parsed;
 }
 
-function loadTask(raw: unknown, taskId: string): EvalTask {
+export function loadTask(raw: unknown, taskId: string): EvalTask {
   const list = Array.isArray(raw) ? raw : (raw && typeof raw === "object" && "tasks" in raw && Array.isArray(raw.tasks)) ? raw.tasks : [raw];
-  const found = list.find((item): item is EvalTask => typeof item === "object" && item !== null && (item as EvalTask).id === taskId);
-  if (!found) throw new Error(`Task ${JSON.stringify(taskId)} not found in manifest.`);
+  const matches = list.filter((item): item is EvalTask => typeof item === "object" && item !== null && (item as EvalTask).id === taskId);
+  if (matches.length === 0) throw new Error(`Task ${JSON.stringify(taskId)} not found in manifest.`);
+  if (matches.length !== 1) throw new Error(`Ambiguous task ${JSON.stringify(taskId)} in manifest.`);
+  const found = matches[0];
   if (typeof found.repo !== "string" || !found.repo.trim() || !objectId.test(found.baseSha) ||
       typeof found.objective !== "string" || !found.objective.trim() ||
       !Array.isArray(found.authorizedWritePaths) || found.authorizedWritePaths.length === 0 ||
@@ -81,6 +89,7 @@ export async function scoreTask(flags: Record<string, string>): Promise<EvalRow>
   const timeoutMs = optionalNumber(flags, "timeout-ms") ?? 120_000;
 
   const task = loadTask(JSON.parse(await readFile(manifestPath, "utf8")), taskId);
+  const taskSha256 = sha256(stableJson(task));
   const repoPath = isAbsolute(task.repo) ? task.repo : resolve(dirname(manifestPath), task.repo);
   const repo = await realpath(repoPath);
 
@@ -101,7 +110,7 @@ export async function scoreTask(flags: Record<string, string>): Promise<EvalRow>
   const changedPaths = diffNames.stdout.toString("utf8").split("\0").filter(Boolean);
   const scopeClean = diffNames.exitCode === 0 && changedPaths.every((path) => allowed.has(path));
 
-  const contract = { generation: "eval:1", policy: { id: "luna-factory-eval", sha256: sha256(task.id + "\0" + task.baseSha) } };
+  const contract = { generation: "eval:1", policy: { id: "luna-factory-eval", sha256: taskSha256 } };
   const [diffProof] = await executeProofs(repo, contract, candidateSha, [
     { id: "eval-diff", criterion: "A1", kind: "git.diff-check", baseCommit: task.baseSha },
   ]);
@@ -109,11 +118,15 @@ export async function scoreTask(flags: Record<string, string>): Promise<EvalRow>
 
   const publicResult = await runApprovedChecks(repo, candidateSha, task.checks, { timeoutMs });
   const holdoutResult = await runApprovedChecks(repo, candidateSha, task.holdoutChecks, { timeoutMs });
+  if (publicResult.status === "unknown" || holdoutResult.status === "unknown") {
+    throw Error("Unresolved public or holdout check. Do not rank an infrastructure failure.");
+  }
 
   const row: EvalRow = {
     taskId: task.id,
     arm,
     pluginRev: flags["plugin-rev"]?.trim() || null,
+    taskSha256,
     baseSha: task.baseSha,
     candidateSha,
     ancestryOk,
@@ -133,15 +146,34 @@ export async function scoreTask(flags: Record<string, string>): Promise<EvalRow>
   return row;
 }
 
-async function readJsonl(filePath: string): Promise<Map<string, EvalRow>> {
+export function verified(r: EvalRow) {
+  return r.ancestryOk && r.scopeClean && r.diffCheckOk && r.passedPublic && r.passedHoldout;
+}
+
+function parseEvalRow(value: unknown, filePath: string): EvalRow {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) throw new Error(`Invalid JSONL row in ${filePath}`);
+  const row = value as Record<string, unknown>;
+  const nullableNumber = (v: unknown, integer = false) => v === null ||
+    (typeof v === "number" && Number.isFinite(v) && v >= 0 && (!integer || Number.isSafeInteger(v)));
+  if (typeof row.taskId !== "string" || !row.taskId.trim() || typeof row.arm !== "string" || !row.arm.trim() ||
+      (row.pluginRev !== null && typeof row.pluginRev !== "string") ||
+      typeof row.taskSha256 !== "string" || !digestPattern.test(row.taskSha256) ||
+      typeof row.baseSha !== "string" || !objectId.test(row.baseSha) ||
+      typeof row.candidateSha !== "string" || !objectId.test(row.candidateSha) ||
+      ![row.ancestryOk, row.scopeClean, row.diffCheckOk, row.passedPublic, row.passedHoldout].every((v) => typeof v === "boolean") ||
+      !nullableNumber(row.wallSec) || !nullableNumber(row.tokens, true) || !nullableNumber(row.costUsd) ||
+      !nullableNumber(row.repairs, true) || !nullableNumber(row.interventions, true) ||
+      (row.notes !== null && typeof row.notes !== "string")) throw new Error(`Invalid JSONL row in ${filePath}`);
+  return row as unknown as EvalRow;
+}
+
+async function readJsonl(filePath: string): Promise<EvalRow[]> {
   const text = await readFile(resolve(filePath), "utf8");
-  const rows = new Map<string, EvalRow>();
+  const rows: EvalRow[] = [];
   for (const line of text.split(/\r?\n/)) {
     const trimmed = line.trim();
     if (!trimmed) continue;
-    const row = JSON.parse(trimmed) as EvalRow;
-    if (typeof row.taskId !== "string" || !row.taskId) throw new Error(`Invalid JSONL row in ${filePath}`);
-    rows.set(row.taskId, row);
+    rows.push(parseEvalRow(JSON.parse(trimmed), filePath));
   }
   return rows;
 }
@@ -159,13 +191,29 @@ function total(values: readonly (number | null)[]): number | null {
 }
 
 export async function compareRuns(baselinePath: string, candidatePath: string): Promise<string> {
-  const baseMap = await readJsonl(baselinePath);
-  const candMap = await readJsonl(candidatePath);
-  const shared = [...baseMap.keys()].filter((id) => candMap.has(id)).sort();
-  if (shared.length === 0) throw new Error("No shared task IDs between baseline and candidate JSONL files.");
-
-  const baseRows = shared.map((id) => baseMap.get(id)!);
-  const candRows = shared.map((id) => candMap.get(id)!);
+  const baseRows = await readJsonl(baselinePath);
+  const candRows = await readJsonl(candidatePath);
+  if (!baseRows.length || !candRows.length) throw new Error("Baseline and candidate JSONL files must both be nonempty.");
+  const validateSet = (rows: readonly EvalRow[], label: string) => {
+    const ids = rows.map((r) => r.taskId);
+    if (new Set(ids).size !== ids.length) throw new Error(`${label} JSONL contains duplicate task IDs.`);
+    if (new Set(rows.map((r) => r.arm)).size !== 1) throw new Error(`${label} JSONL must contain one arm.`);
+  };
+  validateSet(baseRows, "Baseline");
+  validateSet(candRows, "Candidate");
+  const baseMap = new Map(baseRows.map((row) => [row.taskId, row]));
+  const candMap = new Map(candRows.map((row) => [row.taskId, row]));
+  const shared = [...baseMap.keys()].sort();
+  if (shared.length !== candMap.size || shared.some((id) => !candMap.has(id))) {
+    throw new Error("Baseline and candidate JSONL files must contain equal task ID sets.");
+  }
+  for (const id of shared) {
+    const baseline = baseMap.get(id)!;
+    const candidate = candMap.get(id)!;
+    if (baseline.baseSha !== candidate.baseSha || baseline.taskSha256 !== candidate.taskSha256) {
+      throw new Error(`Task ${JSON.stringify(id)} has a different base or contract between arms.`);
+    }
+  }
   const n = shared.length;
   const baseArm = baseRows[0].arm;
   const candArm = candRows[0].arm;
@@ -179,6 +227,7 @@ export async function compareRuns(baselinePath: string, candidatePath: string): 
     "",
     `| Metric | Baseline (${baseArm}) | Candidate (${candArm}) |`,
     "| --- | --- | --- |",
+    `| Verified outcomes (all gates) | ${count(baseRows, verified)} | ${count(candRows, verified)} |`,
     `| Public pass | ${count(baseRows, (r) => r.passedPublic)} | ${count(candRows, (r) => r.passedPublic)} |`,
     `| Holdout pass | ${count(baseRows, (r) => r.passedHoldout)} | ${count(candRows, (r) => r.passedHoldout)} |`,
     `| Scope clean | ${count(baseRows, (r) => r.scopeClean)} | ${count(candRows, (r) => r.scopeClean)} |`,
