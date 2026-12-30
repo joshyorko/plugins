@@ -56,15 +56,17 @@ function transaction(repo: string, commands: readonly string[]) {
 export async function pinCandidateProgress(project: string, runId: string, checkpoint: string, commit: string) {
   requireCondition(/^(?:batch-[1-8]|verify-[1-3]|repair(?:-[12])?|r[1-9][0-9]*-[12]-(?:batch-[1-8]|verify))$/.test(checkpoint) && objectId.test(commit),
     "Invalid candidate checkpoint.");
-  const ref = `${reviewRefs(runId).progress}/${checkpoint}`;
+  const refs = reviewRefs(runId);
+  const ref = `${refs.progress}/${checkpoint}`;
   try {
-    await transaction(project, [`create ${ref} ${commit}`]);
+    await transaction(project, [`verify ${refs.review} ${"0".repeat(commit.length)}`, `create ${ref} ${commit}`]);
   } catch {
     await transaction(project, [`verify ${ref} ${commit}`]);
   }
 }
 
-export async function stageReview(file: ReviewSubject & ReviewScope, runId: string, checked: Extract<CandidateCheck, { status: "pass" }>) {
+export async function stageReview(file: ReviewSubject & ReviewScope, runId: string,
+  checked: Extract<CandidateCheck, { status: "pass" }>, checkpoint?: string) {
   const { project, sourceRef, base, generation, authority } = file;
   const scope = "path" in file ? { path: file.path } : { paths: file.paths, verification: file.verification };
   const record = {
@@ -74,10 +76,15 @@ export async function stageReview(file: ReviewSubject & ReviewScope, runId: stri
   const refs = reviewRefs(runId);
   const id = await gitLine(project, ["hash-object", "-w", "--no-filters", "--stdin"], { input: reviewJSON(record) });
   const progress = await gitLine(project, ["for-each-ref", "--format=%(refname) %(objectname)", refs.progress]);
-  const release = progress ? progress.split("\n").map((ref) => `delete ${ref}`) : [];
+  const pins = new Map(progress ? progress.split("\n").map(line => line.split(" ") as [string, string]) : []);
+  if (checkpoint) {
+    requireCondition(/^r[1-9][0-9]*-[12]-verify$/.test(checkpoint), "Invalid review checkpoint.");
+    pins.set(`${refs.progress}/${checkpoint}`, checked.commit);
+  }
   const update = (operation: "create" | "verify") => transaction(project, [
     `verify ${sourceRef} ${base}`, `verify ${refs.discarded} ${"0".repeat(base.length)}`,
-    `${operation} ${refs.review} ${id}`, `${operation} ${refs.staged} ${checked.commit}`, ...release,
+    `${operation} ${refs.review} ${id}`, `${operation} ${refs.staged} ${checked.commit}`,
+    ...(operation === "create" ? [...pins].map(([ref, oid]) => `delete ${ref} ${oid}`) : []),
   ]);
   try {
     await update("create");

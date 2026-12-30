@@ -89,14 +89,6 @@ export function total(charges: readonly Usage[]): Usage {
   return { tokens: sum("tokens"), costUsd: sum("costUsd") };
 }
 
-export function checkSummary(result: ApprovedChecksResult) {
-  return {
-    status: result.status, binding: result.bindingSha256,
-    checks: result.checks.map(({ id, status, exitCode, stdoutSha256, stderrSha256 }) =>
-      ({ id, status, exitCode, stdoutSha256, stderrSha256 })),
-  };
-}
-
 export type Decision = {
   hypothesis: string;
   status: "rejected" | "blocked" | "verified";

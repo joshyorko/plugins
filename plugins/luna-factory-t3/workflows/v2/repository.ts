@@ -124,18 +124,40 @@ export async function receiveBatch(
   return commit;
 }
 
+async function repositoryProofs(input: RepositoryInput, commit: string, predicates: readonly PredicateSpec[]) {
+  const { project, base, generation, authority } = input;
+  const contract = { generation: `${generation}:${authority}`, policy: { id: "luna-factory-t3-repository", sha256: authority } };
+  const layout: PredicateSpec = { id: "candidate-whitespace", criterion: "A9", kind: "git.diff-check", baseCommit: base };
+  return [
+    ...await executeProofs(project, contract, commit, [layout]),
+    ...(predicates.length ? await executeProofs(project, contract, commit, predicates) : []),
+  ];
+}
+
+export async function revalidateSubject(
+  input: RepositoryInput & { sourceRef: string }, subject: Extract<CandidateCheck, { status: "pass" }> & { paths: readonly string[] },
+  predicates: readonly PredicateSpec[],
+) {
+  const { project, base } = input;
+  requireCondition(await freezeSource(project, base, { requireBranch: true }) === input.sourceRef &&
+    objectId.test(subject.commit) &&
+    await gitLine(project, ["show", "-s", "--format=%T %P", subject.commit]) === subject.tree + " " + base,
+  "Source or verified tree changed.");
+  const edits = await changes(project, base, subject.commit, input.paths);
+  requireCondition(JSON.stringify(edits.map(edit => edit.path).sort()) === JSON.stringify(subject.paths),
+    "Reviewed paths changed.");
+  const proofs = await repositoryProofs(input, subject.commit, predicates);
+  requireCondition(proofs.length === subject.proofs.length && proofs.every((proof, i) =>
+    proof.status === "pass" && proof.bindingSha256 === subject.proofs[i]), "Verified Git proof changed.");
+}
+
 export async function finishRepository(
   input: RepositoryInput, tip: string, predicates: readonly PredicateSpec[], runId: string, checkpoint: string,
 ): Promise<Exclude<CandidateCheck, { status: "pass" }> | (Extract<CandidateCheck, { status: "pass" }> & { paths: string[] })> {
-  const { project, base, generation, authority } = input;
+  const { project, base } = input;
   requireCondition(objectId.test(tip), "Expected an exact receiver commit.");
   const subject = await rebuild(input, base, tip, input.paths);
-  const contract = { generation: `${generation}:${authority}`, policy: { id: "luna-factory-t3-repository", sha256: authority } };
-  const layout: PredicateSpec = { id: "candidate-whitespace", criterion: "A9", kind: "git.diff-check", baseCommit: base };
-  const proofs = [
-    ...await executeProofs(project, contract, subject.commit, [layout]),
-    ...(predicates.length ? await executeProofs(project, contract, subject.commit, predicates) : []),
-  ];
+  const proofs = await repositoryProofs(input, subject.commit, predicates);
   const failure = proofs.find((proof) => proof.status === "unknown") ?? proofs.find((proof) => proof.status === "false");
   if (failure) return {
     status: failure.status === "unknown" ? "unknown" : "false",

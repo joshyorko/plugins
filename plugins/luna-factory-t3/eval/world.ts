@@ -40,7 +40,7 @@ function fixture(kind: Scenario, seed: number) {
 
 // Only the scheduler and agent responses are replayed. The receiver, Git proofs,
 // detached checks, branch protection, journal decisions and staged objects are real.
-export async function exercise(kind: Scenario, seed: number) {
+export async function exercise(kind: Scenario, seed: number, directFirst?: boolean) {
   const root = await realpath(await mkdtemp(join(tmpdir(), "luna-world-")));
   const project = join(root, "source");
   const git = (...args: string[]) => execFileSync("git", ["-C", project, ...args], {
@@ -70,6 +70,7 @@ export async function exercise(kind: Scenario, seed: number) {
     };
     const strategy = {
       mode: "feature", maxRounds: kind === "repair" ? 2 : 1, candidates,
+      directFirst,
       ...(kind === "defect" ? { mode: "defect", regression: { check: "behavior", exitCode: 1 } } : {}),
       ...(["satisfied", "conflict"].includes(kind) ? { mode: "performance",
         metric: { check: checkOf("latency", "console.log(2)"), target: 2, direction: "min", minimumGain: 1 } } : {}),

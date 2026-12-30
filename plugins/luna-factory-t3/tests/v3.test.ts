@@ -278,6 +278,38 @@ test("replayed receiver and store steps are idempotent after a lost journal writ
   await assert.rejects(f.run(), /Checkpoint conflict/);
 });
 
+test("a stale reviewer cannot consume a replacement verify ref", async t => {
+  const f = await fixture(t);
+  f.strategy.candidates = 1;
+  const ref = "refs/luna-factory/progress/" + runId + "/r1-1-verify";
+  f.hooks["r1-1-review"] = ({ workspace }) => {
+    f.git("update-ref", ref, f.input.base, workspace.baseRef);
+    return { head: workspace.baseRef, criteria: [{ id: "A1", status: "pass", evidence: "Old tree" }] };
+  };
+  assert.equal((await f.run()).result, "blocked");
+  assert.equal(f.git("rev-parse", ref), f.input.base);
+  assert.equal(f.git("for-each-ref", "refs/luna-factory/reviews"), "");
+});
+
+for (const change of ["authority", "check", "source", "proof"]) {
+  test("a restart revalidates the " + change + " before asking for missing review", async t => {
+    const f = await fixture(t);
+    f.strategy.candidates = 1;
+    f.hooks["r1-1-review"] = () => { throw Error("cut"); };
+    await assert.rejects(f.run(), /cut/);
+    delete f.hooks["r1-1-review"];
+    const attempts = f.calls.length;
+    if (change === "authority") f.input.generation++;
+    if (change === "check") f.journal.get("r1-1-check").value.checks[0].stdoutSha256 = "a".repeat(64);
+    if (change === "proof") f.journal.get("r1-1-proof").value.proofs[0] = "b".repeat(64);
+    if (change === "source") f.git("switch", "-qc", "replacement");
+    const result = await f.run();
+    assert.equal(f.calls.slice(attempts).filter(call => call.endsWith("-review")).length, 0);
+    assert.equal(result.result, "blocked");
+    assert.equal(f.git("for-each-ref", "refs/luna-factory/reviews"), "");
+  });
+}
+
 test("a veto finishes a stopped round without a winner or another admission", async t => {
   const f = await fixture(t);
   f.strategy.candidates = 1;

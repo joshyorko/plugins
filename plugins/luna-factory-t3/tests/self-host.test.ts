@@ -8,6 +8,15 @@ import { prepare } from "../eval/self-host.ts";
 import { freezeTrials } from "../eval/holdout.ts";
 import { runApprovedChecks } from "../workflows/v2/checks.ts";
 import { completeOutput, measurement } from "../workflows/v3/engine.ts";
+import { exercise, workload } from "../eval/world.ts";
+
+test("the three verified jobs still require exactly six direct dispatches including replay", async () => {
+  for (const kind of workload) {
+    const result = await exercise(kind, 151, true);
+    assert.deepEqual(result.observed, ["r1-1-batch-1", "r1-1-review"]);
+    assert.equal(result.outcome, "review");
+  }
+});
 
 test("a fresh self-host project reports exact checked roles, preserves a sealed workload and has no remote", async t => {
   const root = await mkdtemp(join(tmpdir(), "luna-self-host-"));
