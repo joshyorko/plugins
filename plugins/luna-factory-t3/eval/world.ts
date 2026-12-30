@@ -93,6 +93,10 @@ export async function exercise(kind: Scenario, seed: number) {
       }
       if (name.endsWith("-review")) {
         assert.equal(args.runtimeMode, "approval-required");
+        const proof = replay.journal.get(name.replace(/review$/, "proof")).value;
+        assert.equal(proof.status, "pass");
+        assert.equal(proof.commit, head);
+        assert.ok(proof.proofs.length);
         assert.equal(replay.journal.get(name.replace(/review$/, "check")).value.status, "pass");
         if (kind === "noReview") return null;
         return { head: kind === "stale" ? base : head,

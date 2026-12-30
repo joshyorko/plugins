@@ -140,6 +140,29 @@ test("a binary or oversize change cannot reach a reviewer as an incomplete packe
   }
 });
 
+test("only approved, complete check output reaches an independent self-contained review", async t => {
+  for (const scenario of ["proof", "truncated", "unknown", "stderr"]) {
+    const f = await fixture(t);
+    Object.assign(f.strategy, { candidates: 1, directFirst: true, reviewPacket: true,
+      reviewChecks: [scenario === "unknown" ? "unapproved" : "control"] });
+    const proof = JSON.stringify({ observed: ["writer", "checks", "review"], exactHead: true });
+    f.input.checks.push(command("control", scenario === "truncated" ? "console.log('a'.repeat(2000))" :
+      scenario === "stderr" ? "console.error('error')" : "console.log(" + JSON.stringify(proof) + ")"));
+    f.input.checks.push(command("private", "console.log('withheld text')"));
+    const result = await f.run();
+    if (scenario === "proof") {
+      assert.equal(result.result, "review");
+      const { brief } = f.metadata.get("r1-1-review");
+      assert.ok(brief.includes(proof));
+      assert.ok(!brief.includes("withheld text"));
+    } else {
+      assert.equal(result.result, "blocked", scenario);
+      assert.ok(!f.metadata.has("r1-1-review"));
+      if (scenario === "unknown") assert.equal(f.metadata.size, 0);
+    }
+  }
+});
+
 test("a rejected direct change goes back to planning with its failure and the remaining budget", async t => {
   for (const allowance of [3, 4]) {
     const f = await fixture(t);

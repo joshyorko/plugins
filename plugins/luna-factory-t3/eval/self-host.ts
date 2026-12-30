@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
-import { mkdir, realpath, writeFile } from "node:fs/promises";
-import { resolve } from "node:path";
-import { objectId } from "../workflows/v2/git.ts";
+import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
+import { join, resolve } from "node:path";
+import { objectId, sha256 } from "../workflows/v2/git.ts";
 
 const pkg = "plugins/luna-factory-t3";
 const files = [pkg + "/workflows", pkg + "/tests/v3.test.ts", pkg + "/eval/replay.ts", pkg + "/eval/world.ts"];
@@ -20,7 +20,25 @@ export async function prepare(directory: string, revision: string) {
   git("config", "user.name", "Luna Lab");
   git("config", "user.email", "lab@example.invalid");
   const header = 'import { suite, controls, workload } from "./' + pkg + '/eval/world.ts";\n';
-  await writeFile(project + "/verify.mjs", header + 'await suite(controls, 151);\n');
+  const entry = pkg + "/workflows/luna-factory-v2.ts";
+  const marker = "const strategySchema =";
+  const prefix = (await readFile(join(project, entry), "utf8")).split(marker);
+  if (prefix.length !== 2) throw Error("Cannot pin the V2 implementation boundary.");
+  await writeFile(project + "/verify.mjs", header + [
+    'import { readFileSync } from "node:fs";',
+    'import { createHash } from "node:crypto";',
+    'import assert from "node:assert/strict";',
+    `const prefix = readFileSync("${entry}", "utf8").split("${marker}");`,
+    'assert.equal(prefix.length, 2);',
+    `assert.equal(createHash("sha256").update(prefix[0]).digest("hex"), "${sha256(prefix[0])}");`,
+    'const checks = await suite(controls, 151);',
+    'const jobs = await suite(workload, 151);',
+    'console.log(JSON.stringify({ source: "Frozen replay. Scheduler and agent replies simulated.",',
+    '  invariants: "Unchanged V2 prefix. For each job the observer checked a Git writer change, receiver proof, public checks before independent review of the exact staged head, no new branch and identical replay. All observed agent steps matched ledger entries.",',
+    '  jobs: jobs.map(({kind, observed, outcome}) => ({kind, observed, outcome})),',
+    '  controls: checks.map(({kind, outcome}) => [kind, outcome]) }));',
+    "",
+  ].join("\n"));
   await writeFile(project + "/measure.mjs", header +
     'console.log((await suite(workload, 151)).reduce((n, r) => n + r.steps, 0));\n');
   git("add", "--", ...files, "verify.mjs", "measure.mjs");
@@ -48,6 +66,7 @@ export async function prepare(directory: string, revision: string) {
       ],
     },
     strategy: { mode: "performance", candidates: 1, maxRounds: 3, maxNoImprovementRounds: 2,
+      directFirst: true, reviewPacket: true, reviewChecks: ["controls"],
       stageBestOnExit: true, checkTimeoutMs: 180000, reviewer: route, planner: route,
       metric: { direction: "min", target: 6, minimumGain: 1, check: { id: "dispatches", argv: ["node", "measure.mjs"] } } },
   };
