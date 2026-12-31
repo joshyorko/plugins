@@ -13,6 +13,7 @@ import { replayFactory } from "../eval/replay.ts";
 
 const runId = "7".repeat(32);
 const prefix = "luna-factory-t3/" + runId;
+const selfCheck = "Do you have high conviction in your recommendations? Would you be willing to risk your life for these decisions? If you hesitated, what would you need to verify? Go verify it. Show me the evidence.";
 const model = (name: string) => ({ instanceId: "test", model: name, effort: "high" });
 const command = (id: string, js: string) => ({ id, argv: [process.execPath, "-e", js] });
 const read = "Number(require('fs').readFileSync('value','utf8'))";
@@ -204,6 +205,32 @@ test("one direct task spends only a writer and independent review, even on repla
   assert.equal(f.git("rev-parse", "HEAD"), f.input.base);
 });
 
+test("only the independent reviewer gets the self-check, with no extra call or credit for confidence", async t => {
+  for (const reviewPacket of [false, true]) {
+    const f = await fixture(t);
+    Object.assign(f.strategy, { candidates: 1, maxRounds: 1, maxAgentSteps: 3, reviewPacket });
+    f.hooks["r1-1-review"] = ({ workspace }) => ({ head: workspace.baseRef, criteria: [
+      { id: "A1", status: "unproved", evidence: "High confidence, but the test did not cover the boundary." },
+    ] });
+    const result = await f.run();
+    assert.deepEqual([...f.metadata.keys()], ["r1-plan", "r1-1-batch-1", "r1-1-review"]);
+    assert.equal(f.record(1).charges.length, 3);
+    for (const [name, { brief }] of f.metadata) {
+      assert.equal(brief.split(selfCheck).length - 1, name === "r1-1-review" ? 1 : 0, name);
+    }
+    const { brief, runtimeMode } = f.metadata.get("r1-1-review");
+    assert.equal(runtimeMode, "approval-required");
+    assert.match(brief, /Do not run tests or edit files/);
+    if (reviewPacket) assert.match(brief, /Do not call tools/);
+    assert.equal(result.result, "blocked");
+    assert.equal(f.record(1).selected, null);
+    assert.ok(!f.calls.includes("stage-review"));
+    const calls = f.calls.slice();
+    assert.deepEqual(await f.run(), result);
+    assert.deepEqual(f.calls, calls);
+  }
+});
+
 test("an opt-in self-contained review gets the complete Git change without changing reviewer permissions", async t => {
   const f = await fixture(t);
   Object.assign(f.strategy, { directFirst: true, candidates: 1, reviewPacket: true });
@@ -285,6 +312,7 @@ test("a complete large packet reaches one independent reviewer through the last 
     const diff = f.git("diff", "--full-index", "--no-renames", f.input.base, head) + "\n";
     assert.ok(Buffer.byteLength(diff) > 16_384 && diff.endsWith("+" + last + "\n"));
     assert.ok(brief.includes(diff) && brief.includes("rate checks passed") && !brief.includes("do not disclose"));
+    assert.ok(brief.slice(0, brief.indexOf(diff)).includes(selfCheck));
     const digest = sha256(brief.slice(0, brief.indexOf(diff) + diff.length));
     assert.ok(brief.endsWith(digest));
     return { head, packetSha256: digest, criteria: [{id:"A1",status:"pass",evidence:last}] };
@@ -314,6 +342,18 @@ test("a clipped or rebound patch checkpoint cannot dispatch a missing review", a
     assert.ok(!f.calls.slice(prior).includes("r1-1-review"));
     assert.ok(!f.calls.includes("stage-review"));
   }
+});
+
+test("pre-self-check freezes retain their original reviewer prompt on resume", async t => {
+  const f = await fixture(t);
+  Object.assign(f.strategy, { directFirst: true, candidates: 1, reviewPacket: true });
+  f.store.set(prefix + "/stop-after-round", true);
+  assert.equal((await f.run()).result, "stopped");
+  delete f.journal.get("freeze").value.reviewSelfCheck;
+  f.store.delete(prefix + "/stop-after-round");
+  f.journal.delete("before-start");
+  assert.equal((await f.run()).result, "review");
+  assert.ok(!f.metadata.get("r1-1-review").brief.includes(selfCheck));
 });
 
 test("an already frozen run keeps its original packet contract after upgrade", async t => {
