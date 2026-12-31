@@ -242,6 +242,7 @@ const registrationSchema = Schema.Struct({
 const frozenRepository = Schema.Struct({ ...repositoryFields, directFirst: Schema.optional(Schema.Boolean),
   checkpoints: Schema.optional(Schema.Boolean),
   currentEvidence: Schema.optional(Schema.Boolean),
+  reviewSelfCheck: Schema.optional(Schema.Boolean),
   compactCorrection: Schema.optional(Schema.Boolean), boundedReview: Schema.optional(Schema.Boolean) });
 type VerifiedTree = Extract<typeof checkedCandidate.Type, { status: "pass" }>;
 const routeAt = (route: readonly RouteHop[], failures: number) => route[Math.min(failures, route.length - 1)];
@@ -319,6 +320,7 @@ workflow("luna-factory-t3", {
     compactCorrection: true,
     checkpoints: true,
     currentEvidence: true,
+    reviewSelfCheck: true,
     boundedReview: strategy.reviewPacket === true,
   })));
   if (frozen.outcome === "failed") return blocked(frozen.reason);
@@ -673,6 +675,15 @@ Report prepared when the edits are ready for the receiver, or blocked with a rea
       let brief = reviewBrief(value.base, exact.commit,
         current ? JSON.stringify({ criteria: value.acceptance, mode }) : goal, ran.value,
         metric ? " Measured " + score + " to " + row.score + "." : "", current);
+      // Freeze the prompt before hashing the packet so older acknowledgments still replay.
+      if (source.reviewSelfCheck) {
+        brief += `
+Before returning your verdict, use this self-check.
+Do you have high conviction in your recommendations? Would you be willing to risk your life for these decisions? If you hesitated, what would you need to verify? Go verify it. Show me the evidence.
+Stay within this review's permissions and stop conditions. Confidence cannot replace evidence.
+Revise unsupported conclusions. For each criterion, cite the specific check or inspection and its observed result.
+Mark contradictions fail. Mark gaps unproved and state what you could not verify.`;
+      }
       let receipt: string | undefined;
       if (strategy.reviewPacket) {
         const outputs = ran.value.checks.filter(item => reviewChecks.includes(item.id));
