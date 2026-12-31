@@ -6,21 +6,33 @@ import { matchesChecks } from "./checks.ts";
 import { checkFailure, completeOutput } from "./engine.ts";
 import { capacityFailure } from "./packet.ts";
 import { revalidateSubject } from "./repository.ts";
+import { boundaryStop, continuation, sealedRound, type Continuation } from "./checkpoints.ts";
 
-type Source = { project: string; authority: string; base: string; sourceRef: string; generation: number; paths: readonly string[] };
+type Source = { project: string; authority: string; base: string; sourceRef: string; generation: number;
+  paths: readonly string[]; checkpoints?: boolean };
 
 export const hostDatabase = () => join(process.env.T3CODE_HOME || join(homedir(), ".t3"), "userdata", "statev2.sqlite");
 
-export async function writerCheckout(project: string, run: string, name: string, database = hostDatabase()) {
+// A fresh T3 writer thread is scoped to one workflow turn. A later message
+// can start another turn in the same checkout without creating a workflow step.
+function assignedTurn(db: DatabaseSync, step: { thread_id: unknown; turn_id: unknown }) {
+  if (typeof step.thread_id !== "string" || typeof step.turn_id !== "string") return false;
+  const turns = db.prepare(`SELECT DISTINCT run_id FROM orchestration_v2_projection_turn_items
+    WHERE thread_id=? AND type='user_message' LIMIT 2`).all(step.thread_id);
+  return turns.length === 1 && turns[0].run_id === step.turn_id;
+}
+
+export async function writerCheckout(project: string, run: string, name: string, database = hostDatabase(), fence = false) {
   const { DatabaseSync } = await import("node:sqlite");
   const db = new DatabaseSync(database, { readOnly: true });
   try {
-    const row = db.prepare(`SELECT json_extract(t.payload_json,'$.worktreePath') AS path
+    const row = db.prepare(`SELECT json_extract(t.payload_json,'$.worktreePath') AS path, s.thread_id, s.turn_id
       FROM workflow_steps s JOIN orchestration_v2_projection_threads t ON s.thread_id=t.thread_id
       JOIN projection_projects p ON t.project_id=p.project_id
       WHERE s.run_id=? AND s.name=? AND s.kind='agent' AND s.status='completed'
         AND json_extract(s.result_json,'$.status')='prepared' AND p.workspace_root=?`).get(run, name, project);
     if (typeof row?.path !== "string") throw Error("No completed writer checkout for this step.");
+    if (fence && !assignedTurn(db, row)) throw Error("Writer checkout is not bound to a single workflow turn.");
     return row.path;
   } finally {
     db.close();
@@ -41,11 +53,13 @@ function contract({ input, strategy }: any) {
   return stableJson({ gates, mode: strategy.mode, metric: strategy.metric, regression: strategy.regression });
 }
 
-export async function failedGeneration(db: DatabaseSync, source: Source, key: string, owner: Owner, next: any) {
+export async function failedGeneration(db: DatabaseSync, source: Source, key: string, owner: Owner, next: any):
+  Promise<(Owner & { continuation?: Continuation }) | null> {
   const id = owner.runId;
   const prior = db.prepare(`SELECT input_json, result_json FROM workflow_runs WHERE run_id=? AND workflow='luna-factory-t3'
     AND version=3 AND status='completed' AND ended_at IS NOT NULL AND pauses=0`).get(id);
-  if (!prior || next.strategy.retryOf !== id || !Number.isSafeInteger(next.strategy.maxAgentSteps)) return null;
+  if (!prior || next.strategy.retryOf !== id || !Number.isSafeInteger(next.strategy.maxAgentSteps) ||
+      Object.keys(owner).some(k => k !== "runId" && k !== "authority")) return null;
   const result = JSON.parse(String(prior.result_json));
   if (!["blocked", "exhausted", "plateau"].includes(result?.result) || result.review != null) return null;
   const old = JSON.parse(String(prior.input_json));
@@ -58,6 +72,7 @@ export async function failedGeneration(db: DatabaseSync, source: Source, key: st
   const steps = db.prepare("SELECT name,kind,status,attempts,thread_id,turn_id,result_json FROM workflow_steps WHERE run_id=?").all(id);
   if (steps.some(s => s.status !== "completed" || s.attempts !== 1 || s.name === "stage-review" || s.result_json == null)) return null;
   const saved = new Map(steps.map(s => [s.name, JSON.parse(String(s.result_json))]));
+  if (saved.size !== steps.length || steps.some(s => /^r\d+-\d+-review$/.test(String(s.name)))) return null;
   const freeze = saved.get("freeze");
   const { project, base, sourceRef, paths } = source;
   if (saved.get("reserve") !== true || freeze?.outcome !== "done" ||
@@ -73,22 +88,34 @@ export async function failedGeneration(db: DatabaseSync, source: Source, key: st
   const prefix = "luna-factory-t3/" + id + "/rounds/";
   const rows = db.prepare("SELECT key,value_json FROM workflow_store WHERE key LIKE ?").all(prefix + "%");
   if (!rows.length || steps.filter(s => /^r\d+-checkpoint$/.test(String(s.name))).length !== rows.length) return null;
+  let resume: Continuation | undefined;
   for (const row of rows) {
-    const round = JSON.parse(JSON.parse(String(row.value_json)));
+    const receipt = JSON.parse(String(row.value_json));
+    const round = JSON.parse(receipt);
+    const checkpoint = saved.get("r" + round.round + "-checkpoint");
     if (!Number.isSafeInteger(round.round) || round.round < 1 || round.round > rows.length ||
         row.key !== prefix + round.round || round.runId !== id || round.authority !== owner.authority ||
         round.previous !== base || round.incumbent !== base ||
         round.selected !== null || !Array.isArray(round.decisions) ||
         round.decisions.some((d: any) => !["blocked","rejected"].includes(d.status) || d.verification) ||
-        saved.get("r" + round.round + "-checkpoint") !== false || !Array.isArray(round.charges) ||
+        !sealedRound(checkpoint, receipt, round) || (round.batches ? checkpoint.stop : checkpoint) ||
+        !Array.isArray(round.charges) ||
         !round.charges.length || round.charges.some((c: any) =>
           !String(c.step).startsWith("r" + round.round + "-") || !pending.delete(c.step))) return null;
     const name = "r" + round.round;
-    if (!round.decisions.length && (!round.problem || round.charges.length !== 1 ||
+    const overBudget = round.exhausted === "agent-steps" && result.exhausted === "agent-steps" &&
+      result.result === "exhausted" && round.round === rows.length;
+    if (!round.decisions.length && ((!round.problem && !overBudget) || round.charges.length !== 1 ||
         round.charges[0].step !== name + "-plan")) return null;
     for (const [index, decision] of round.decisions.entries()) {
       const arm = name + "-" + (index + 1);
       if (decision.status === "blocked") {
+        if (round.batches && decision.reason === boundaryStop && result.reason === boundaryStop &&
+            round.round === rows.length && round.decisions.length === 1 && freeze.value.checkpoints &&
+            saved.get(arm + "-batch-" + round.batches.commits.length + "-stop") === true) {
+          if (!next.strategy.retryFrom) return null;
+          continue;
+        }
         const patch = saved.get(arm + "-patch");
         if (patch?.outcome === "failed") {
           const overflow = freeze.value.boundedReview === true
@@ -124,11 +151,24 @@ export async function failedGeneration(db: DatabaseSync, source: Source, key: st
             decision.failure !== checkFailure(proof.value)) return null;
       }
     }
+    if (source.checkpoints && round.round === rows.length && result.result !== "plateau") {
+      try {
+        resume = await continuation(old, next, freeze.value, saved, round, receipt);
+        if (resume) {
+          for (let i = 1; i <= resume.commits.length; i++) {
+            const name = "r" + resume.round + "-1-batch-" + i;
+            const step = agents.find(s => s.name === name);
+            if (step && saved.get(name)?.status === "prepared" && !assignedTurn(db, step)) return null;
+          }
+        }
+      } catch { return null; }
+    }
   }
+  if (next.strategy.retryFrom && !resume) return null;
   if (pending.size || await gitLine(project, ["for-each-ref", "--format=%(refname)",
     ...["reviews", "candidates", "kept", "discarded"].map(k => "refs/luna-factory/" + k + "/" + id),
     "refs/heads/luna-factory/" + id])) return null;
-  return owner;
+  return resume ? { ...owner, continuation: resume } : owner;
 }
 
 // T3's workflow API has no project list. Inspect the local projection read-only.

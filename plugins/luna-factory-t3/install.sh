@@ -11,7 +11,7 @@ revision="$(git -C "$repo" rev-parse --verify --end-of-options "${revision_arg}^
 workflows="${T3CODE_WORKFLOWS:-${T3CODE_HOME:-$HOME/.t3}/workflows}"
 skill="${LUNA_FACTORY_T3_SKILL_DIR:-$HOME/.agents/skills/luna-factory-t3}"
 package=plugins/luna-factory-t3
-helpers=(candidate checks convergence dispute engine git packet proof registration repository review scratch)
+helpers=(candidate checkpoints checks convergence dispute engine git packet proof registration repository review scratch)
 for file in workflows/luna-factory-t3.ts skills/luna-factory-t3/SKILL.md "${helpers[@]}"; do
   [[ "$file" == */* ]] || file="workflows/lib/$file.ts"
   git -C "$repo" cat-file -e "$revision:$package/$file"

@@ -53,20 +53,45 @@ function transaction(repo: string, commands: readonly string[]) {
   return gitBuffer(repo, ["update-ref", "--no-deref", "--stdin"], { input: commands.join("\n") + "\n" });
 }
 
-export async function pinCandidateProgress(project: string, runId: string, checkpoint: string, commit: string) {
+export async function pinCandidateProgress(project: string, runId: string, checkpoint: string, commit: string,
+  prior?: { owner: string; step: string; commit: string }) {
   requireCondition(/^(?:batch-[1-8]|verify-[1-3]|repair(?:-[12])?|r[1-9][0-9]*-[12]-(?:batch-[1-8]|verify))$/.test(checkpoint) && objectId.test(commit),
     "Invalid candidate checkpoint.");
   const refs = reviewRefs(runId);
   const ref = `${refs.progress}/${checkpoint}`;
+  if (prior) requireCondition(/^r[1-9]\d*-1-batch-[1-8]$/.test(prior.step) && objectId.test(prior.commit),
+    "Invalid predecessor checkpoint.");
+  const guards = [`verify ${refs.review} ${"0".repeat(commit.length)}`];
+  if (prior) guards.push(`verify ${reviewRefs(prior.owner).progress}/${prior.step} ${prior.commit}`);
   try {
-    await transaction(project, [`verify ${refs.review} ${"0".repeat(commit.length)}`, `create ${ref} ${commit}`]);
+    await transaction(project, [...guards, `create ${ref} ${commit}`]);
   } catch {
-    await transaction(project, [`verify ${ref} ${commit}`]);
+    await transaction(project, [...guards, `verify ${ref} ${commit}`]);
   }
 }
 
+type Origin = { owner: string; round: number; commits: readonly string[] } | { owner: string; disputed: string };
+
+function originGuards(origin: Origin, base: string) {
+  const refs = reviewRefs(origin.owner);
+  const absent = [refs.review, refs.staged, refs.receipt, refs.discarded, refs.branch]
+    .map(ref => `verify ${ref} ${"0".repeat(base.length)}`);
+  if ("disputed" in origin) {
+    requireCondition(objectId.test(origin.disputed), "Invalid disputed commit.");
+    return [...absent, `verify ${refs.progress}/r1-1-verify ${origin.disputed}`];
+  }
+  requireCondition(Number.isSafeInteger(origin.round) && origin.round > 0 && origin.commits.length <= 8 &&
+    origin.commits.every(commit => objectId.test(commit)), "Invalid predecessor checkpoints.");
+  return [...absent, ...origin.commits.map((commit, i) =>
+    `verify ${refs.progress}/r${origin.round}-1-batch-${i + 1} ${commit}`)];
+}
+
+export function verifyOrigin(project: string, base: string, origin: Origin) {
+  return transaction(project, originGuards(origin, base));
+}
+
 export async function stageReview(file: ReviewSubject & ReviewScope, runId: string,
-  checked: Extract<CandidateCheck, { status: "pass" }>, checkpoint?: string, disputedOwner?: string) {
+  checked: Extract<CandidateCheck, { status: "pass" }>, checkpoint?: string, origin?: Origin) {
   const { project, sourceRef, base, generation, authority } = file;
   const scope = { paths: file.paths, verification: file.verification };
   const record = {
@@ -81,12 +106,9 @@ export async function stageReview(file: ReviewSubject & ReviewScope, runId: stri
     requireCondition(/^r[1-9][0-9]*-[12]-verify$/.test(checkpoint), "Invalid review checkpoint.");
     pins.set(`${refs.progress}/${checkpoint}`, checked.commit);
   }
-  const original = disputedOwner && reviewRefs(disputedOwner);
   const update = (operation: "create" | "verify") => transaction(project, [
     `verify ${sourceRef} ${base}`, `verify ${refs.discarded} ${"0".repeat(base.length)}`,
-    ...(original ? [`verify ${original.progress}/r1-1-verify ${checked.commit}`,
-      ...[original.review, original.staged, original.receipt, original.discarded, original.branch]
-        .map(ref => `verify ${ref} ${"0".repeat(base.length)}`)] : []),
+    ...(origin ? originGuards(origin, base) : []),
     `${operation} ${refs.review} ${id}`, `${operation} ${refs.staged} ${checked.commit}`,
     ...(operation === "create" ? [...pins].map(([ref, oid]) => `delete ${ref} ${oid}`) : []),
   ]);

@@ -22,6 +22,12 @@ Run `node plugins/luna-factory-t3/eval/self-host.ts "$proof" "$(git rev-parse HE
 
 Run `node plugins/luna-factory-t3/eval/holdout.ts "$proof" "$run" "$review" "$freeze"`. Require paired results with equal outcomes. Use `node plugins/luna-factory-t3/eval/eval.ts usage --rounds "$rounds"` on the exported checkpoints. Retain null measurements.
 
+## Failed-generation checkpoints
+
+Run `node --test plugins/luna-factory-t3/tests/checkpoints.test.ts` for synthetic receipts, real local Git and check subprocesses, and simulated scheduling and agent replies. The eight-batch comparison must measure both a full restart and a continuation. No live provider is needed.
+
+For a separately authorized native comparison, save the baseline run's title, terminal reason, plan, step attempts, successful receiver refs and round charges privately. Confirm the last usable batch by ordinal and exact parent. Compare the next run's `resumed` digest and `batchProgress` to the old round. Count planner calls, new writers, receiver reuses, verification steps, independent reviews and total elapsed time separately. Verify the original base, changed paths, full checks and review gate. Preserve missing telemetry as unknown. A different global brief, changed approvals, a veto or absent evidence disqualifies a reuse comparison.
+
 ## Large review packets
 
 Run `node --test --test-name-pattern='packet|capacity|clipped or rebound|over-capacity' plugins/luna-factory-t3/tests/workflow.test.ts plugins/luna-factory-t3/tests/registration.test.ts`. The offline tests use real Git changes and checks with simulated reviewer decisions. They exercise the UTF-8 boundary, selected evidence, replay, corrupted receipts and recovery after both older and current size failures.

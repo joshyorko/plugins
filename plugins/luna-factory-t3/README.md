@@ -96,11 +96,25 @@ If a plan exceeds the format limits, the one permitted correction returns a hypo
 
 For a paused run resolve the cause and resume that run. For a completed, unreviewed failure, keep the project, logical key, base, branch, acceptance criteria, paths, checks, predicates and measurement contract. Set `strategy.retryOf` to the failed owner's full run ID and increase its generation by exactly one. A rejected reservation never owned the objective. Clarify the objective and set an explicit new step budget. Submit this changed payload once with a stable start key unique to the successor. Reuse that key for transport retries. Never clear a reservation.
 
-The host verifies the predecessor's terminal records and sealed charges before atomically comparing the previous run ID and authority. A started review, stale snapshot, unresolved owner, missing evidence or changed gates prevent transfer. Previous charges and failed results remain in their original journals. Fresh writers start from the pinned source. Only the receiver runs the approved checks. A rejected plan with invalid size or criterion gets one correction in the next round if the remaining round, stall and step limits allow it.
+The host verifies the predecessor's terminal records and sealed charges before atomically comparing the previous run ID and authority. A started review, stale snapshot, unresolved owner, missing evidence or changed gates prevent transfer. Previous charges and failed results remain in their original journals. Only the receiver runs the approved checks. Each task names a single criterion. An omitted instruction uses the hypothesis and assigned paths. A rejected plan with invalid size or criterion gets one correction in the next round if the remaining round, stall and step limits allow it.
 
 The workflow checks the exact registered root in the local T3 projection before reserving the objective. Register a missing project, then resume the paused run. The planner uses the supplied packet without shell commands. For authorized non-sensitive changes use `reviewPacket: true` to supply the full bounded diff to the independent reviewer. Select only approved evidence in `reviewChecks`. With packet sharing off, inspection can require a native approval.
 
 Inspect waiting approvals in the agent thread. A timeout cancels the pending request and pauses the workflow. It conveys no decision. After resolving the cause, resume the same run with `t3 workflow resume "$run_id"`. Completed steps are retained. A retry may incur provider cost. Never delete ownership records or rotate logical keys. Same-generation recovery still requires identical authority and proof that the first planner never launched.
+
+### Recover received batches
+
+Use the ordered plan to distinguish received prerequisites from later consumers. The receiver proves scope and exact bytes. A missing interface still needs repair. A blocked writer can identify prerequisite task IDs in `missingDependencies`. If that field is absent, including on earlier versions, the workflow conservatively invalidates all declared prerequisites of the blocked task. Use the earliest affected batch or stop if its repair needs additional authority.
+
+A planned feature with a single candidate can continue an unreviewed failed generation. Keep the original input unchanged except for the generation number. Preserve the routing and evidence policy. A blocked writer can reuse the consecutive receiver snapshots before it. A changed global brief starts a new plan. An explicit correction is rejected when reuse cannot be verified.
+
+For a scoped correction, add `"retryFrom":{"batch":3,"instruction":"Implement the interface using the two received prerequisites."}` to the successor strategy. The number is the first affected position in the plan, even if its criterion has another number. The workflow invalidates that batch and everything after it. This choice is required after a batch stop and for partial reuse after a failed host check. The plan must still cover all the original literal paths. Reserve a step for every remaining writer plus an independent reviewer.
+
+The receiver validates the sealed round, writer outcomes, charges, original refs, exact parents and path deltas. It reproduces each eligible tree under the new authority, then runs fresh proofs, every required check and independent review on a single commit against the original base. No mutable writer checkout is used as a checkpoint. Earlier versions require complete native plan and receipt evidence. A clipped display alone cannot supply missing assignments.
+
+Follow the run title and round records. `batchProgress` reports planned, received and reused batches. `resumed` links a continued round to its predecessor. Never steer a managed writer thread directly. See [the operator procedure](skills/luna-factory-t3/SKILL.md#recover-without-duplicating-work) for bounded corrections and the [defect ledger](docs/defects.md) for the synthetic comparison.
+
+If a continued plan blocks again without advancing its received prefix, `stalledAt` records the first retried batch. Only an explicitly earlier repair is eligible. A stall at the first batch ends recovery on this owner.
 
 ### One review for a misattributed historical measurement
 
