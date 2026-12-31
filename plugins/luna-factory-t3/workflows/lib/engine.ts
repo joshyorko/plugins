@@ -10,6 +10,7 @@ export type Usage = { tokens: number | null; costUsd: number | null };
 export type Charge = Usage & { step: string; model: string };
 
 export const taskLimit = 1600;
+export const defaultInstruction = "Apply the hypothesis to this task's criterion and assigned paths.";
 export const summaryLimit = 1200;
 export class PlanFormatError extends Error {}
 

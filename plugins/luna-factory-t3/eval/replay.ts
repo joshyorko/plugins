@@ -2,6 +2,7 @@ import { freezeSource, gitLine, runIdPattern, sha256, stableJson } from "../work
 import { matchesChecks } from "../workflows/lib/checks.ts";
 import { revalidateSubject } from "../workflows/lib/repository.ts";
 import { disputeKey } from "../workflows/lib/dispute.ts";
+import { sealedRound } from "../workflows/lib/checkpoints.ts";
 
 // Only the scheduler is simulated. Its journal can survive the process in fault tests.
 async function drive(iterator: Generator): Promise<any> {
@@ -17,8 +18,9 @@ export function agentRound(name: string) {
 }
 
 export async function replayFactory(reply: (name: string, args: any) => unknown, usage?: { tokens: number; costUsd: number },
-  { store = new Map<string, any>(), journal = new Map<string, any>() } = {}) {
+  { store = new Map<string, any>(), journal = new Map<string, any>(), fixtureRegistration = false } = {}) {
   const calls: string[] = [];
+  const titles: string[] = [];
   const metadata = new Map<string, any>();
   const registrations = new Map<string, any>();
   const missing = new Error("Missing agent result in a checkpointed round.");
@@ -32,7 +34,7 @@ export async function replayFactory(reply: (name: string, args: any) => unknown,
   function* step(name: string, _: unknown, body: Generator, capture = false) {
     if (journal.has(name)) return journal.get(name);
     calls.push(name);
-    const work = name === "registration" ? Promise.resolve(null) : drive(body);
+    const work = name === "registration" && !fixtureRegistration ? Promise.resolve(null) : drive(body);
     const result = yield capture ? work.then(value => ({ outcome: "done", value }),
       error => ({ outcome: "failed", reason: error.message })) : work;
     journal.set(name, result);
@@ -56,7 +58,7 @@ export async function replayFactory(reply: (name: string, args: any) => unknown,
   agent.try = (name: string, args: any) => agent(name, args, true);
   const schema: any = new Proxy(() => schema, { get: () => schema });
   const runtime = {
-    step, agent, title: function* () {},
+    step, agent, title: function* (value: string) { titles.push(value); },
     workflow(name: string, options: any, body: any) { registrations.set(name + "/" + options.version, body); },
     store: { transaction: (body: Generator) => body, entry(key: string) {
       const get = () => store.has(key) ? { value: store.get(key) } : undefined;
@@ -87,7 +89,7 @@ export async function replayFactory(reply: (name: string, args: any) => unknown,
       return { result: "blocked", reason: missing.message };
     }
   };
-  return { run, store, journal, calls, metadata, resume: () => { pause = undefined; } };
+  return { run, store, journal, calls, titles, metadata, resume: () => { pause = undefined; } };
 }
 
 async function inspectJournal(input: any, strategy: any, runId: string, store: Map<string, any>, journal: Map<string, any>) {
@@ -97,6 +99,11 @@ async function inspectJournal(input: any, strategy: any, runId: string, store: M
   const owner = store.get("luna-factory/candidate/" + sha256(stableJson([input.project, input.logicalKey])));
   const dispute = strategy.dispute;
   const attempt = dispute ? store.get(disputeKey(dispute.owner)) : owner;
+  const previous = journal.get("registration");
+  if (previous?.continuation && journal.get("reserve") === true && (previous.runId !== strategy.retryOf ||
+      sha256(store.get("luna-factory-t3/" + previous.runId + "/rounds/" + previous.continuation.round) ?? "") !== previous.continuation.digest)) {
+    return "Changed predecessor checkpoint.";
+  }
   if (dispute && journal.get("reserve") === true && (owner?.runId !== dispute.owner ||
       owner.authority !== dispute.authority || sha256(store.get("luna-factory-t3/" + dispute.owner + "/rounds/1") ?? "") !== dispute.checkpoint)) {
     return "Stale disputed owner.";
@@ -114,10 +121,13 @@ async function inspectJournal(input: any, strategy: any, runId: string, store: M
     if (round && Number(round) <= count) uncharged.add(name);
   }
   for (let round = 1; round <= count; round++) {
-    const snapshot = JSON.parse(store.get(prefix + round) ?? "null");
+    const receipt = store.get(prefix + round) ?? "null";
+    const snapshot = JSON.parse(receipt);
     if (snapshot?.runId !== runId || snapshot.authority !== authority || snapshot.round !== round) {
       throw Error("Checkpoint conflict.");
     }
+    const seal = journal.get("r" + round + "-checkpoint");
+    if (seal !== undefined && !sealedRound(seal, receipt, snapshot)) return "Changed batch checkpoint.";
     if (stableJson(snapshot.dispute) !== stableJson(dispute) ||
         !Array.isArray(snapshot.charges) || (!snapshot.charges.length && !dispute) ||
         snapshot.charges.some((charge: { step: string }) => agentRound(charge?.step) !== String(round) ||
@@ -187,6 +197,8 @@ if (import.meta.main) {
     const stored = db.prepare("SELECT key,value_json FROM workflow_store WHERE key=? OR key LIKE ?").all(key, "luna-factory-t3/" + runId + "/%");
     if (strategy.dispute) stored.push(...db.prepare("SELECT key,value_json FROM workflow_store WHERE key IN (?,?)")
       .all(disputeKey(strategy.dispute.owner), "luna-factory-t3/" + strategy.dispute.owner + "/rounds/1"));
+    if (strategy.retryOf) stored.push(...db.prepare("SELECT key,value_json FROM workflow_store WHERE key LIKE ?")
+      .all("luna-factory-t3/" + strategy.retryOf + "/rounds/%"));
     db.close();
     const store = new Map(stored.map(row => [String(row.key), JSON.parse(String(row.value_json))]));
     const journal = new Map(steps.map(step => [String(step.name), JSON.parse(String(step.result_json))]));

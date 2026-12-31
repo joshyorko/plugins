@@ -513,6 +513,28 @@ test("reserve all writers and reviewers before admitting a round, even across tw
   assert.equal(f.record(1).selected, null);
 });
 
+test("a missing planner instruction uses the scoped criterion without buying a correction", async t => {
+  const f = await fixture(t);
+  Object.assign(f.strategy, { candidates: 1, maxRounds: 1, maxAgentSteps: 3 });
+  f.hooks["r1-plan"] = () => ({ diagnosis: "Inspect number", approaches: [{ hypothesis: "Reduce value",
+    tasks: [{ id: "edit", paths: ["value"], criterion: "A1", dependsOn: [] }] }] });
+  assert.equal((await f.run()).result, "review");
+  assert.deepEqual([...f.metadata.keys()], ["r1-plan", "r1-1-batch-1", "r1-1-review"]);
+  assert.match(f.metadata.get("r1-plan").brief, /exactly one.*A1/i);
+  assert.match(f.metadata.get("r1-1-batch-1").brief, /Apply the hypothesis/);
+});
+
+test("a range cannot stand in for one criterion or admit a writer", async t => {
+  const f = await fixture(t);
+  Object.assign(f.strategy, { candidates: 1, maxRounds: 1, maxAgentSteps: 3 });
+  f.input.acceptance.push({ id: "A2", text: "Preserve existing interfaces." });
+  f.hooks["r1-plan"] = () => ({ diagnosis: "Validate", approaches: [{ hypothesis: "Reduce value",
+    tasks: [{ id: "edit", paths: ["value"], criterion: "A1-A2", dependsOn: [], instruction: "Apply both." }] }] });
+  assert.equal((await f.run()).result, "blocked");
+  assert.deepEqual([...f.metadata.keys()], ["r1-plan"]);
+  assert.match(f.record(1).problem, /criterion ID/);
+});
+
 test("a stop request during a round allows both arms to finish and prevents the next plan", async t => {
   const f = await fixture(t);
   Object.assign(f.strategy, { mode: "performance", metric });

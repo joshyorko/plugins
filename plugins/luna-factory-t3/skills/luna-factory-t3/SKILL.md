@@ -35,15 +35,27 @@ For a requested graceful stop use `t3 workflow store set "luna-factory-t3/$run_i
 
 ## Recover without duplicating work
 
+Use the run title and `t3 workflow show "$run_id" --json` to match each writer to its one-based position in the plan. A criterion ID can have a different number. A received commit still needs full verification.
+
+Do not send messages to managed writer threads. A turn can finish between inspection and delivery, starting untracked work. For an authorized correction to a running single-candidate, multi-batch feature, request `t3 workflow store set "luna-factory-t3/$run_id/stop-after-batch" true`. The next fresh receipt checks the flag. Already admitted work may finish. Verify a terminal boundary stop before preparing a successor. If the run has passed that boundary, preserve its result. Never treat a late edit as a receipt.
+
 For overflow or non-text changes, stop before review. Ask for authorized read-only inspection with complete evidence or separately authorized reviewable scopes. Never shorten a change to fit a packet or send a partial diff. Existing runs retain their packet format. A proven size failure before any review can use the successor procedure below. Passing checks alone never grant acceptance.
 
 Have the approved check emit a concise, non-sensitive failure headline. After an invalid plan, the single bounded correction asks for task assignments without free-form instructions. The same diagnostic goes to the planner and the next admitted writer.
 
 The receiver runs approved host checks. Writers leave complete scoped edits unstaged and return `prepared` even when only host verification is unavailable. Never treat an explicit `blocked` result as a handoff. To share safe failure output with the next planner and writer, list only explicitly approved non-sensitive check IDs in `strategy.repairChecks`. This is separate from review evidence.
 
-For a completed failed owner without review, use `strategy.retryOf` with that exact run ID. Preserve the logical key, project, base, branch, acceptance, write paths, checks, predicates and measurement contract. Increment the owner's generation once, clarify the objective, and set a finite `maxAgentSteps`. A subsequent reservation refusal does not change the owner. Use one stable start key for the new payload and repeat it only for ambiguous delivery. Preserve all earlier records.
+For a completed failed owner without review, use `strategy.retryOf` with that exact run ID. Preserve the logical key, project, base, branch, acceptance, write paths, checks, predicates and measurement contract. Increment the owner's generation once and set a finite `maxAgentSteps`. A subsequent reservation refusal does not change the owner. Use one stable start key for the new payload and repeat it only for ambiguous delivery. Preserve all earlier records.
 
 For a waiting agent, open the exact T3 thread and inspect any pending request. Only a human can approve it. A timeout cancels the pending request and pauses the run. It grants no permission and gives no verdict. After resolving the cause, use `t3 workflow resume "$run_id"` to retry the paused step. A new provider attempt may incur cost. Reuse successful steps. Never change the objective key, bypass approvals or clear an owner to retry. Terminal runs cannot resume.
+
+### Continue a verified prefix
+
+Inspect the ordered plan, exact received interfaces and blocked writer. Separate a later consumer from a genuinely missing prerequisite. If the producer lacks a required field or the evidence is ambiguous, repair the producer first. Never invent default input or expand the approved paths. Earlier writers did not classify missing dependencies, so start at the earliest declared prerequisite of a blocked task. If the required repair cannot fit the authorized scope, stop.
+
+Keep the entire original input except for the generation increment. Preserve the feature plan's routing, evidence policy and timeouts. If a writer blocked, the workflow can rebuild the earlier batches and start with the missing writer. For a correction set `strategy.retryFrom` to an object such as `{"batch":3,"instruction":"Implement the assigned interface. The later caller will use it."}`. Choose the first affected batch, including any earlier batch with suspect work. This drops that batch and every later one. A boundary stop needs this explicit choice. A failed check requires it for reuse. A correction never grants new paths, commands or requirements.
+
+Budget every remaining writer plus one new reviewer. A changed global brief requires fresh planning and full funding. Never rebase the objective onto a candidate. Check the new round's `resumed`, `batchProgress`, charges, proofs, full host checks and independent verdict. If `stalledAt` is present, only an explicitly earlier batch can be reconsidered. At batch 1, stop. Rewording a correction cannot reset the limit. Stop on missing evidence, a stale owner or a prior review. Only the operator can keep a staged result.
 
 ### Disputed historical check
 

@@ -143,6 +143,28 @@ export async function receiveBatch(
   return commit;
 }
 
+// Authenticate the entire receiver edge, including the parent and the assigned
+// paths. A pin alone does not show that the receiver built the commit.
+export async function verifyBatch(input: RepositoryInput, base: string, commit: string,
+  paths: readonly string[], owner: string, step: string) {
+  const { project } = input;
+  const ref = "refs/luna-factory/progress/" + owner + "/" + step;
+  requireCondition(objectId.test(commit) && await gitLine(project, ["rev-parse", "--verify", ref]) === commit &&
+    await gitLine(project, ["rev-list", "--parents", "-n1", commit]) === commit + " " + base &&
+    (await rebuild(input, base, commit, paths)).commit === commit, "Received batch lineage changed.");
+}
+
+export async function reuseBatch(input: RepositoryInput, base: string, commit: string,
+  paths: readonly string[], run: string, step: string, prior: { runId: string; authority: string; round: number; parent: string }) {
+  const oldStep = "r" + prior.round + step.slice(step.indexOf("-"));
+  await verifyBatch({ ...input, authority: prior.authority }, prior.parent, commit, paths, prior.runId, oldStep);
+  const tree = (oid: string) => gitLine(input.project, ["rev-parse", "--verify", oid + "^{tree}"]);
+  requireCondition(await tree(base) === await tree(prior.parent), "Rebuilt batch parent changed.");
+  const next = await rebuild(input, base, commit, paths);
+  await pinCandidateProgress(input.project, run, step, next.commit, { owner: prior.runId, step: oldStep, commit });
+  return next.commit;
+}
+
 async function repositoryProofs(input: RepositoryInput, commit: string, predicates: readonly PredicateSpec[]) {
   const { project, base, generation, authority } = input;
   const contract = { generation: `${generation}:${authority}`, policy: { id: "luna-factory-t3-repository", sha256: authority } };
